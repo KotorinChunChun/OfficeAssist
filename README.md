@@ -64,3 +64,13 @@ Windows 11 x64とインストール済みのデスクトップ版Microsoft Excel
 
 - [使い方と制限](docs/guide.md)
 - [開発者ガイド](docs/development.md)
+
+## 使用言語とライブラリ
+
+- 使用言語はC#です。
+- .NET 10、Windows Forms。デスクトップ版のExcelとはCOMで連携します。
+- 依存定義と資料 [プロジェクトの依存定義](src/OfficeAssist/OfficeAssist.csproj)
+
+## ライセンス
+
+本アプリの独自コードと文書には[MITライセンス](LICENSE)が適用されます。第三者のコンポーネントや素材には、それぞれのライセンスが適用されます。
