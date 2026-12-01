@@ -16,6 +16,23 @@ dotnet run --project src/OfficeAssist/OfficeAssist.csproj
 
 バージョンごとの結果は[開発資料](../dev/README.md)を参照してください。
 
+## 訂正版のビルドと配布
+
+軽微な不具合や配布物を訂正するときは、元の `vX.Y.Z` ブランチで修正します。3成分版の初回の訂正は `vX.Y.Z.1` とし、すでに4成分の版は第4成分を1つ増やします。公開前の作り直しでは同じ番号を使い、一度公開した番号は再利用しません。実際の訂正版を作るときは `src/OfficeAssist/OfficeAssist.csproj` の `Version` と `tool.json` の `version` を同じ番号にします。新しいタグは修正コミットに付け、今後の版にも修正が入るよう `main` に反映します。先頭の `v` はブランチ名やタグ名に使います。
+
+ローカル確認用のセットアップは以下の手順で作成できます。出力先には対象系列の `logs` 内の未使用フォルダーを指定してください。
+
+```powershell
+$run = 'dev/history/v0.2.2/logs/local-setup'
+dotnet publish src/OfficeAssist/OfficeAssist.csproj -c Release -r win-x64 --self-contained -o "$run/payload"
+Copy-Item tool.json "$run/payload/tool.json"
+./dev/scripts/build-local-installer.ps1 -Payload "$run/payload" -OutputDirectory "$run/setup" -Compiler 'C:\path\to\ISCC.exe'
+```
+
+スクリプトは製品ID `KotorinToys.OfficeAssist` と実行ファイルの版を製品定義と照合し、`OfficeAssist-<version>-setup.exe` とSHA-256を記載したローカル用の `packages.json` を生成します。Inno Setupの導入登録にも同じ版が入ります。ローカル用は未署名です。正式配布では既存の配布形式・製品ID・署名の扱いを引き継ぎます。
+
+公開時は先に旧Releaseの本文と通常版・開発版の区分を控えて取り下げます。旧タグを保持し、KotorinToysの `config/withdrawn-releases.json` と公開索引へ取り下げを反映します。訂正後の仕様と配布情報を新しいRelease本文に記載し、旧版の配布区分を引き継ぎます。初回導入と上書き更新、設定・履歴の保持、公開索引からの取得は、KotorinToysリポジトリの `docs/development/corrected-releases.md` に沿って確認します。4成分の初回配布には、先に4成分対応済みのKotorinToys本体を利用者へ届ける必要があります。
+
 ## 検証
 
 ### プレビューの性能測定

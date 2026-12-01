@@ -28,6 +28,13 @@ internal static partial class Program
         Directory.CreateDirectory(output);
         try
         {
+            if (args is ["--check-release-version", var version, _])
+            {
+                Check(WindowTitle.Create() == $"OfficeAssist - ver {version}", "常駐画面の版を表示する");
+                Check(WindowTitle.Create("取り込み") == $"取り込み - OfficeAssist - ver {version}", "機能画面の版を表示する");
+                CheckManagementReleaseVersion(version);
+                return 0;
+            }
             if (args.Contains("--drop-timing"))
             {
                 DropTimingTests();

@@ -5,7 +5,7 @@ internal static class WindowTitle
     public static string Create(string? screen = null)
     {
         var version = typeof(WindowTitle).Assembly.GetName().Version!;
-        var title = $"OfficeAssist - ver {version.Major}.{version.Minor}.{version.Build}";
+        var title = $"OfficeAssist - ver {version.ToString(version.Revision > 0 ? 4 : 3)}";
         return string.IsNullOrWhiteSpace(screen) ? title : $"{screen} - {title}";
     }
 }
