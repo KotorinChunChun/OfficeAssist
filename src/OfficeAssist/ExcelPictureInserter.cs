@@ -19,11 +19,11 @@ internal static class ExcelPictureInserter
     internal static string Insert(nint sheetHandle, Point screenPoint, IReadOnlyList<string> files) =>
         InsertCore(sheetHandle, screenPoint, files, false)!.Message;
 
-    internal static Result? InsertInteractive(nint sheetHandle, Point screenPoint, IReadOnlyList<string> files,
+    internal static Result? InsertInteractive(nint sheetHandle, Point? screenPoint, IReadOnlyList<string> files,
         IReadOnlyList<string>? linkedFiles = null, bool allowLinkedImages = true, bool showOptions = false) =>
         InsertCore(sheetHandle, screenPoint, files, true, linkedFiles, allowLinkedImages, showOptions);
 
-    static Result? InsertCore(nint sheetHandle, Point screenPoint, IReadOnlyList<string> files, bool interactive,
+    static Result? InsertCore(nint sheetHandle, Point? screenPoint, IReadOnlyList<string> files, bool interactive,
         IReadOnlyList<string>? linkedFiles = null, bool allowLinkedImages = true, bool showOptions = false)
     {
         ImageFiles.Validate(files);
@@ -38,8 +38,9 @@ internal static class ExcelPictureInserter
         dynamic window = com.Own(nativeWindow);
         dynamic sheet = com.Own(window.ActiveSheet);
         ValidateTarget(com, sheet);
-        object? hitObject = window.RangeFromPoint(screenPoint.X, screenPoint.Y);
-        if (hitObject is null) throw new InvalidOperationException("シートのセルへドロップしてください。");
+        object? hitObject = screenPoint is { } point ? window.RangeFromPoint(point.X, point.Y) : window.ActiveCell;
+        if (hitObject is null) throw new InvalidOperationException(screenPoint.HasValue
+            ? "シートのセルへドロップしてください。" : "貼り付け先のセルを選んでください。");
         dynamic hit = com.Own(hitObject);
         dynamic anchor;
         try { anchor = com.Own(hit.Cells); }
@@ -59,7 +60,8 @@ internal static class ExcelPictureInserter
             options = InsertSettings.Load();
             if (showOptions || options.Kind == PictureKind.ImageFormula)
             {
-                using var dialog = new InsertOptionsForm(ExcelAddress.Display(selected), files.Count, allowLinkedImages, options);
+                using var dialog = new InsertOptionsForm(ExcelAddress.Display(selected), files.Count, allowLinkedImages, options,
+                    clipboardPaste: !screenPoint.HasValue);
                 if (dialog.ShowDialog() != DialogResult.OK || dialog.Options is null) return null;
                 options = dialog.Options;
                 InsertSettings.Save(options);
@@ -69,7 +71,10 @@ internal static class ExcelPictureInserter
             dynamic currentSheet = com.Own(window.ActiveSheet);
             dynamic currentSelection = com.Own(window.RangeSelection);
             if ((string)currentSheet.Name != sheetName || (string)currentSelection.Address != selectedAddress)
-                throw new InvalidOperationException("確認中にシートまたは選択範囲が変わりました。もう一度ドロップしてください。");
+                throw new InvalidOperationException("確認中にシートまたは選択範囲が変わりました。挿入先を選び直してください。");
+            // ファイルをコピーして貼り付ける場合も、外部アプリと同様に元画像は埋め込む。
+            if (!allowLinkedImages && options.Kind == PictureKind.Linked)
+                options = options with { Kind = PictureKind.Embedded };
         }
         else options = new InsertOptions(Destination.DropPosition, PictureKind.Embedded, []);
         return InsertResolved(com, window, sheet, anchor, selected, files, options, linkedFiles, allowLinkedImages, limitSize: !interactive);

@@ -26,9 +26,11 @@ internal sealed class InsertOptionsForm : BrandedForm
     internal bool TablesNormally => tablesNormally.Checked;
 
     internal InsertOptionsForm(string selectedAddress, int count, bool allowLinkedImages = true, InsertOptions? defaults = null,
-        bool settingsMode = false, DialogModifier dialogModifier = DialogModifier.Shift, DropDialogBehavior? behavior = null)
+        bool settingsMode = false, DialogModifier dialogModifier = DialogModifier.Shift, DropDialogBehavior? behavior = null,
+        bool clipboardPaste = false)
     {
         fileCount = count;
+        if (clipboardPaste) drop.Text = "アクティブセル（原寸大）";
         linked.Name = "LinkedPictureOption";
         linked.Enabled = allowLinkedImages;
         Text = WindowTitle.Create(settingsMode ? "Excelドロップ設定" : "画像の挿入");

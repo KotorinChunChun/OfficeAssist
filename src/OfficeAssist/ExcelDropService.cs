@@ -6,14 +6,24 @@ internal sealed class ExcelDropService : IDisposable
     readonly DropOverlay overlay = new();
     readonly DropGesture gesture = new();
     readonly MousePressMonitor? mouse;
+    readonly ClipboardFilePaste? clipboard;
     readonly Control dispatcher;
     readonly Action<string, bool> report;
-    bool externalSource, suppressed, enabled = true;
+    bool externalSource, suppressed;
+    volatile bool enabled = true, busy;
     bool allowLinkedImages;
     Point origin;
     nint target;
-    internal bool Busy { get; private set; }
-    internal bool Enabled { get => enabled; set { enabled = value; if (!value) { suppressed = true; overlay.Reset(); } } }
+    internal bool Busy { get => busy; private set => busy = value; }
+    internal bool Enabled
+    {
+        get => enabled;
+        set
+        {
+            enabled = value;
+            if (!value) { suppressed = true; overlay.Reset(); clipboard?.Reset(); }
+        }
+    }
 
     internal ExcelDropService(Control dispatcher, Action<string, bool> report, bool startTimer = true)
     {
@@ -25,13 +35,24 @@ internal sealed class ExcelDropService : IDisposable
         timer.Tick += (_, _) => Tick();
         if (startTimer)
         {
-            mouse = new MousePressMonitor(gesture);
+            clipboard = new ClipboardFilePaste();
+            mouse = new MousePressMonitor(gesture, keys => enabled && !Busy && clipboard.TryQueue(keys));
             timer.Start();
         }
     }
 
     void Tick()
     {
+        if (enabled && !Busy && clipboard is not null)
+        {
+            if (clipboard.Take() is { } paste)
+            {
+                if (Native.FocusedExcelSheet() == paste.Sheet)
+                    QueueFiles(paste.Files, Native.GetAncestor(paste.Sheet, 2), null, paste.Sheet, paste.KeyState, false);
+                else report("貼り付け先のExcelを確認できません。対象のセルを選んで、再度貼り付けてください。", true);
+            }
+            if (!Busy) clipboard.Update();
+        }
         bool down = (Native.GetAsyncKeyState(1) & 0x8000) != 0;
         if (!Native.GetCursorPos(out var point)) { overlay.Reset(); return; }
         if (gesture.TakePress(down, point, Native.WindowFromPoint) is { } press)
@@ -70,8 +91,11 @@ internal sealed class ExcelDropService : IDisposable
     {
         if (Busy || !enabled || gesture.HasPendingPress) return false;
         suppressed = true;
-        var handle = target;
-        bool allowLinks = allowLinkedImages;
+        return QueueFiles(files, target, point, 0, keyState, allowLinkedImages);
+    }
+
+    bool QueueFiles(string[] files, nint handle, Point? point, nint pastedSheet, int keyState, bool allowLinks)
+    {
         ReceivedImageBatch? batch = null;
         ReceivedTabularBatch? tables = null;
         bool showOptions = false;
@@ -93,13 +117,14 @@ internal sealed class ExcelDropService : IDisposable
             using var receivedTables = tables;
             try
             {
-                if (Native.ExcelRootAt(point) != handle)
+                if (point is { } position ? Native.ExcelRootAt(position) != handle : Native.FocusedExcelSheet() != pastedSheet)
                 {
-                    report("ドロップ先のExcelを確認できません。対象のExcelを表示して、再度ドロップしてください。", true);
+                    report(point.HasValue ? "ドロップ先のExcelを確認できません。対象のExcelを表示して、再度ドロップしてください。"
+                        : "貼り付け先のExcelを確認できません。対象のセルを選んで、再度貼り付けてください。", true);
                     return;
                 }
-                var sheet = Native.VisibleExcelSheet(handle, point);
-                if (tables is null && !sheet.Bounds.Contains(point)) return;
+                (nint Handle, Rectangle Bounds) sheet = point is { } drop ? Native.VisibleExcelSheet(handle, drop) : (pastedSheet, Rectangle.Empty);
+                if (tables is null && point is { } hovered && !sheet.Bounds.Contains(hovered)) return;
                 var result = tables is not null ? ExcelTabularInserter.Insert(handle, sheet, point, tables, showOptions)
                     : ExcelPictureInserter.InsertInteractive(sheet.Handle, point, received!.Images, received.Originals, allowLinks, showOptions);
                 if (result is not null)
@@ -111,7 +136,7 @@ internal sealed class ExcelDropService : IDisposable
             catch (Exception ex)
             {
                 var message = ex is System.Runtime.InteropServices.COMException
-                    ? "Excelへ接続できません。セルの編集やダイアログを閉じ、通常権限のExcelへ再度ドロップしてください。"
+                    ? "Excelへ接続できません。セルの編集やダイアログを閉じ、通常権限のExcelでやり直してください。"
                     : ex.Message;
                 report(message, true);
                 ExcelModalLock.ShowMessage(handle, message, WindowTitle.Create("ファイルの展開"), MessageBoxIcon.Warning);

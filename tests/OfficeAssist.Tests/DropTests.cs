@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 
 internal static partial class Program
 {
-    static void DropTests()
+    static void DropTests(string output)
     {
         const uint own = 100;
         Check(ImageDragOrigin.IsEligible("CabinetWClass", 200, own), "Explorerのフォルダーからの開始を維持");
@@ -40,6 +40,59 @@ internal static partial class Program
         var invalid = new DataObject(); invalid.SetData(DataFormats.FileDrop, false, new MemoryStream(new byte[4]));
         Check(ExcelDropData.Read(invalid, DragDropEffects.Copy) is null, "FileDropを名乗る非パス配列を拒否");
         Check(ExcelDropData.Read(new BrokenDropData(), DragDropEffects.Copy) is null, "OLE送信元の読取例外を受信拒否として処理");
+        Check(ExcelDropData.ReadClipboard(data) is null, "切り取りしたファイルはOfficeAssistで貼り付けない");
+        data.SetData(ExcelDropData.PreferredDropEffect, false, BitConverter.GetBytes((int)DragDropEffects.Copy));
+        Check(ExcelDropData.ReadClipboard(data)?.SequenceEqual(files) == true, "コピーした画像ファイルを同じ順序で貼り付ける");
+        Check(ExcelDropData.ReadClipboard(text) is null && ExcelDropData.ReadClipboard(mixed) is null,
+            "セルのテキストと対象外ファイルはExcelの通常操作に任せる");
+        using var bitmap = new Bitmap(1, 1);
+        data.SetData(DataFormats.Bitmap, false, bitmap);
+        Check(ExcelDropData.ReadClipboard(data) is null, "画像ファイル一覧を伴うビットマップの貼り付けはExcelの操作に任せる");
+
+        var directory = Path.Combine(output, "shell-file-list");
+        Directory.CreateDirectory(directory);
+        string[] tableFiles = [Path.Combine(directory, "02-一覧.tsv"), Path.Combine(directory, "01-一覧.csv")];
+        File.WriteAllText(tableFiles[0], "種類\t値\r\nTSV\t1\r\n");
+        File.WriteAllText(tableFiles[1], "種類,値\r\nCSV,2\r\n");
+        byte[] cida = MakeShellFileList(directory, tableFiles);
+        using var shellList = new MemoryStream(cida);
+        var shellData = new DataObject(); shellData.SetData(ExcelDropData.ShellItems, false, shellList);
+        Check(ExcelDropData.Read(shellData, DragDropEffects.Copy)?.SequenceEqual(tableFiles) == true,
+            "FileDropを持たないシェル形式のドロップから実ファイルを受信順に解決する");
+        Check(ExcelDropData.ReadClipboard(shellData)?.SequenceEqual(tableFiles) == true,
+            "シェル形式でコピーした複数のCSV・TSVを貼り付け対象にする");
+        BitConverter.GetBytes(uint.MaxValue).CopyTo(cida, 2 * sizeof(uint));
+        Check(ExcelDropData.ReadClipboard(shellData) is null, "シェル形式の壊れたオフセットを拒否する");
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    static extern int SHParseDisplayName(string path, nint context, out nint item, uint attributes, out uint actual);
+    [DllImport("shell32.dll")] static extern nint ILFindLastID(nint item);
+    [DllImport("shell32.dll")] static extern uint ILGetSize(nint item);
+
+    static byte[] MakeShellFileList(string directory, string[] paths)
+    {
+        var items = new[] { ReadItem(directory, false) }.Concat(paths.Select(path => ReadItem(path, true))).ToArray();
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write(paths.Length);
+        int offset = (items.Length + 1) * sizeof(uint);
+        foreach (var item in items) { writer.Write(offset); offset += item.Length; }
+        foreach (var item in items) writer.Write(item);
+        return stream.ToArray();
+
+        static byte[] ReadItem(string path, bool relative)
+        {
+            Marshal.ThrowExceptionForHR(SHParseDisplayName(path, 0, out nint item, 0, out _));
+            try
+            {
+                nint entry = relative ? ILFindLastID(item) : item;
+                var bytes = new byte[ILGetSize(entry)];
+                Marshal.Copy(entry, bytes, 0, bytes.Length);
+                return bytes;
+            }
+            finally { Marshal.FreeCoTaskMem(item); }
+        }
     }
 
     sealed class BrokenDropData : DataObject

@@ -2,7 +2,7 @@ namespace OfficeAssist;
 
 internal sealed class MainForm : BrandedForm
 {
-    readonly CheckBox enabled = new() { Text = "Excelへのファイルドロップ", Checked = true, AutoSize = true };
+    readonly CheckBox enabled = new() { Text = "Excelへのファイルドロップ・貼り付け", Checked = true, AutoSize = true };
     readonly Label result = new() { Text = "待機中", AutoSize = false, Dock = DockStyle.Fill };
     readonly ToolTip tips = new();
     public event Action<bool>? FeatureChanged;

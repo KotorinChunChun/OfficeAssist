@@ -2,20 +2,25 @@ using System.Runtime.InteropServices;
 
 namespace OfficeAssist;
 
-// COM処理でUIが待っている間も、短時間でマウスフックから戻れるよう専用スレッドを使う。
+// ExcelとのCOM処理中も入力を止めないよう、フックは短時間で応答する専用スレッドで動かす。
 internal sealed class MousePressMonitor : IDisposable
 {
     const int LowLevelMouse = 14;
+    const int LowLevelKeyboard = 13;
     const int LeftButtonDown = 0x0201;
+    const int KeyDown = 0x0100, KeyUp = 0x0101, SystemKeyUp = 0x0105;
     const uint Quit = 0x0012;
     readonly Thread worker;
     readonly DropGesture gesture;
+    readonly Func<int, bool>? paste;
+    bool pasteHeld;
     uint threadId;
     internal bool Installed => threadId != 0 && worker.IsAlive;
 
-    internal MousePressMonitor(DropGesture gesture)
+    internal MousePressMonitor(DropGesture gesture, Func<int, bool>? paste = null)
     {
         this.gesture = gesture;
+        this.paste = paste;
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         worker = new Thread(() => Run(ready)) { IsBackground = true, Name = "OfficeAssist.MousePress" };
         worker.Start();
@@ -25,24 +30,49 @@ internal sealed class MousePressMonitor : IDisposable
     void Run(TaskCompletionSource ready)
     {
         HookProcedure callback = OnMouse;
-        nint hook = 0;
+        HookProcedure keyboard = OnKeyboard;
+        nint hook = 0, keyboardHook = 0;
         try
         {
             // PostThreadMessageを受け取れるよう、先にこのスレッドのキューを作る。
             PeekMessage(out _, 0, 0, 0, 0);
             hook = SetWindowsHookEx(LowLevelMouse, callback, GetModuleHandle(null), 0);
-            if (hook != 0) threadId = GetCurrentThreadId();
+            if (paste is not null) keyboardHook = SetWindowsHookEx(LowLevelKeyboard, keyboard, GetModuleHandle(null), 0);
+            if (hook != 0 || keyboardHook != 0) threadId = GetCurrentThreadId();
         }
         finally { ready.SetResult(); }
 
         // フックが利用できない環境では、サービスが押下を従来のタイマーで補う。
-        if (hook == 0) return;
+        if (threadId == 0) return;
         try { while (GetMessage(out _, 0, 0, 0) > 0) { } }
         finally
         {
-            UnhookWindowsHookEx(hook);
+            if (keyboardHook != 0) UnhookWindowsHookEx(keyboardHook);
+            if (hook != 0) UnhookWindowsHookEx(hook);
+            GC.KeepAlive(keyboard);
             GC.KeepAlive(callback);
         }
+    }
+
+    nint OnKeyboard(int code, nint message, nint data)
+    {
+        const int vKey = 0x56;
+        if (paste is not null && code == 0 && Marshal.ReadInt32(data) == vKey)
+        {
+            if (message == KeyUp || message == SystemKeyUp)
+            {
+                if (pasteHeld) { pasteHeld = false; return 1; }
+            }
+            else if (message == KeyDown)
+            {
+                if (pasteHeld) return 1;
+                if ((Native.GetAsyncKeyState(0x11) & 0x8000) != 0 && (Native.GetAsyncKeyState(0x12) & 0x8000) == 0 &&
+                    (Native.GetAsyncKeyState(0x5B) & 0x8000) == 0 && (Native.GetAsyncKeyState(0x5C) & 0x8000) == 0 &&
+                    paste((Native.GetAsyncKeyState(0x10) & 0x8000) != 0 ? 4 : 0))
+                { pasteHeld = true; return 1; }
+            }
+        }
+        return CallNextHookEx(0, code, message, data);
     }
 
     nint OnMouse(int code, nint message, nint data)

@@ -5,7 +5,7 @@ namespace OfficeAssist;
 internal static class ExcelTabularInserter
 {
     internal static ExcelPictureInserter.Result? Insert(nint root, (nint Handle, Rectangle Bounds) sheet,
-        Point point, ReceivedTabularBatch received, bool showOptions = true)
+        Point? point, ReceivedTabularBatch received, bool showOptions = true)
     {
         if (!Native.IsUsableExcelRoot(root))
             throw new InvalidOperationException("対象のExcelが閉じられたか、ダイアログを表示しています。");
@@ -17,8 +17,12 @@ internal static class ExcelTabularInserter
         }
         if (handle == 0) throw new InvalidOperationException("対象のExcelに接続できません。ブックを開いてから再度ドロップしてください。");
         using var com = new ComScope(); dynamic window = ExcelConnection.Attach(com, handle), app = com.Own(window.Application);
-        var zone = ExcelTableDropSite.Locate(point, sheet.Handle, sheet.Bounds);
-        var destination = ExcelTableDropSite.PreferredDestination(zone, zone == ExcelTableDropZone.Grid && IsCell(com, (object)window, point));
+        ImportDestination? destination = null;
+        if (point is { } drop)
+        {
+            var zone = ExcelTableDropSite.Locate(drop, sheet.Handle, sheet.Bounds);
+            destination = ExcelTableDropSite.PreferredDestination(zone, zone == ExcelTableDropZone.Grid && IsCell(com, (object)window, drop));
+        }
         var saved = TabularDropSettings.Load();
         var defaults = saved.ForNewDrop(destination);
         var owner = new ExcelWindowOwner(root);

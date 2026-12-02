@@ -14,7 +14,7 @@ internal sealed class TrayContext : ApplicationContext
     public TrayContext()
     {
         _ = window.Handle;
-        var toggle = new ToolStripMenuItem("Excelへのファイルドロップ") { Checked = true, CheckOnClick = true };
+        var toggle = new ToolStripMenuItem("Excelへのファイルドロップ・貼り付け") { Checked = true, CheckOnClick = true };
         menu.Items.Add("開く", null, (_, _) => ShowWindow());
         menu.Items.Add(toggle);
         menu.Items.Add("Excelドロップ設定", null, (_, _) => ShowSettings());
