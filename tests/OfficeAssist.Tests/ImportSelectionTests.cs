@@ -46,6 +46,11 @@ internal static partial class Program
         var files = (ComboBox)form.Controls.Find("ImportFile", true).Single();
         var grid = (DataGridView)form.Controls.Find("ImportDataPreview", true).Single(); _ = grid.Handle;
         Check(grid.Columns.Count == 40 && grid.RowCount == 1500, "大型プレビューを全行の仮想表示で構成");
+        var firstEditor = form.Controls.Find("ColumnType0", true).Single();
+        var scroll = typeof(DataGridView).GetMethod("OnScroll", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance,
+            [typeof(ScrollEventArgs)])!;
+        scroll.Invoke(grid, [new ScrollEventArgs(ScrollEventType.LargeIncrement, 1000, ScrollOrientation.VerticalScroll)]);
+        Check(ReferenceEquals(form.Controls.Find("ColumnType0", true).Single(), firstEditor), "縦スクロールしても列設定欄を作り直さない");
         files.SelectedIndex = 1; form.PerformLayout();
         grid.HorizontalScrollingOffset = 64 * 240;
         Check(grid.Columns.Count == 64 && (string?)grid.Rows[1499].Cells[0].Value == "001500", "ファイル切替後も64列の最終行へアクセス可能");

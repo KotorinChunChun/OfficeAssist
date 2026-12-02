@@ -2,7 +2,6 @@ namespace OfficeAssist;
 
 internal sealed class FormattedPreviewController : IDisposable
 {
-    readonly Control owner;
     readonly IExcelFormatPreview renderer;
     readonly Action changed;
     readonly System.Windows.Forms.Timer timer = new() { Interval = 16 };
@@ -15,17 +14,16 @@ internal sealed class FormattedPreviewController : IDisposable
     CancellationTokenSource cancellation = new();
     int generation; bool inFlight, active, disposed;
     long characters;
-    int notificationQueued;
     internal bool Busy => active && (inFlight || pending.Count > 0);
     internal string? Failure { get; private set; }
     internal int WarningCount => cache.Values.Count(c => c.Warning is not null);
     internal IEnumerable<ExcelPreviewCell> Errors => cache.Values.Where(c => c.Error is not null);
-    internal FormattedPreviewController(Control owner, IExcelFormatPreview renderer, Action changed)
-    { this.owner = owner; this.renderer = renderer; this.changed = changed; timer.Tick += async (_, _) => await Flush(); }
+    internal FormattedPreviewController(IExcelFormatPreview renderer, Action changed)
+    { this.renderer = renderer; this.changed = changed; timer.Tick += async (_, _) => await Flush(); }
     internal void Reset(TabularData table, ColumnType[] columnTypes, int[] decimalPlaces, Func<IReadOnlyList<(int Row, int Column)>, ExcelPreviewSnapshot> capture)
     {
         Suspend(); active = true; types = columnTypes.ToArray(); decimals = decimalPlaces.ToArray(); context = capture;
-        raw = new(table, () => Notify()); timer.Start();
+        raw = new(table); timer.Start();
     }
     internal void Suspend()
     {
@@ -36,15 +34,8 @@ internal sealed class FormattedPreviewController : IDisposable
     {
         if (!active || disposed || column < 0 || column >= types.Length) return null;
         if (cache.TryGetValue((row, column), out var cell)) return cell;
-        if (pending.Count < 256 && pending.Add((row, column))) { raw?.Get(row); Notify(); }
+        if (pending.Count < 256 && pending.Add((row, column))) raw?.Get(row);
         return null;
-    }
-    void Notify()
-    {
-        if (!owner.IsHandleCreated || owner.IsDisposed || disposed) return;
-        if (Interlocked.Exchange(ref notificationQueued, 1) != 0) return;
-        try { owner.BeginInvoke(async () => { Interlocked.Exchange(ref notificationQueued, 0); if (!disposed && !owner.IsDisposed) { changed(); await Flush(); } }); }
-        catch (InvalidOperationException) { Interlocked.Exchange(ref notificationQueued, 0); }
     }
     async Task Flush()
     {

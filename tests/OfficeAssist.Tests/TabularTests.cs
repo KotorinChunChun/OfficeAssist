@@ -82,7 +82,9 @@ internal static partial class Program
         Check(inferred.Header && inferred.Types[0][0] == ColumnType.TextFormat && inferred.Types[0][1] == ColumnType.Date && inferred.Types[0][2] == ColumnType.Number, "見出しを除外して列の既定形式を推定");
         inferred.Types[0][4] = ColumnType.General; inferred.Types[0][5] = ColumnType.TextQuote;
         dynamic app = com.Own(window.Application);
-        ExcelTabularInserter.Import(com, app, window, new[] { input }, inferred);
+        bool initialUpdating = (bool)app.ScreenUpdating, newBookProgressSuppressed = false;
+        ExcelTabularInserter.Import(com, app, window, new[] { input }, inferred with { Progress = _ => newBookProgressSuppressed = !(bool)app.ScreenUpdating });
+        Check(newBookProgressSuppressed && (bool)app.ScreenUpdating == initialUpdating, "新しいブックは書込み中の描画を抑え、完了時に表示状態を復元する");
         dynamic book = com.Own(app.ActiveWorkbook);
         try
         {

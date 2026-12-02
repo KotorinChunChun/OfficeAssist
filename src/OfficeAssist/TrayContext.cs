@@ -28,6 +28,7 @@ internal sealed class TrayContext : ApplicationContext
             window.SetResult(message);
             if (failed) tray.ShowBalloonTip(5000, "OfficeAssist", message, ToolTipIcon.Warning);
         });
+        window.FilesDropped += dropService.QueueFormDrop;
         window.FeatureChanged += enabled =>
         {
             toggle.Checked = enabled;

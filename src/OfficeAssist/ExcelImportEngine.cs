@@ -121,10 +121,10 @@ internal static class ExcelImportEngine
             { dynamic previousSheet = writes[i].Sheet; if ((string)previousSheet.Name == (string)sheet.Name && app.Intersect(targets[i], range) is object overlap) { com.Own(overlap); throw new InvalidOperationException("複数ファイルの展開先が重なっています。"); } }
             targets.Add(range);
         }
-        bool events = (bool)app.EnableEvents, updating = (bool)app.ScreenUpdating;
+        bool events = (bool)app.EnableEvents;
         try
         {
-            app.EnableEvents = false; app.ScreenUpdating = false;
+            app.EnableEvents = false;
             for (int i = 0; i < writes.Count; i++)
             {
                 var write = writes[i]; dynamic target = targets[i], targetColumns = com.Own(target.Columns);
@@ -164,7 +164,7 @@ internal static class ExcelImportEngine
             foreach (var format in saved) try { dynamic range = format.Range; range.NumberFormat = format.Format; } catch { restored = false; }
             throw new InvalidOperationException(restored ? "取り込みを中止しました。今回の書込みを取り消しました。" : "書込みの取り消しに失敗しました。対象シートを確認してください。", ex);
         }
-        finally { app.EnableEvents = events; app.ScreenUpdating = updating; }
+        finally { app.EnableEvents = events; }
         options.Completed?.Invoke(writes);
     }
     static void SaveFormat(ComScope com, dynamic range, List<(object Range, object Format)> saved)

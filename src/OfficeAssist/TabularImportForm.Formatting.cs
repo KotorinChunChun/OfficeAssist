@@ -27,7 +27,7 @@ internal sealed partial class TabularImportForm
     {
         capturePreview = capture;
         if (renderer is null) { validationDetails.Visible = false; return; }
-        formattedPreview = new(this, renderer, () => { preview.Invalidate(); UpdateFormattingState(); });
+        formattedPreview = new(renderer, () => { QueuePreviewRedraw(); UpdateFormattingState(); });
         if (targets is not null) targets.Changed += RefreshFormatting;
         preview.CellFormatting += (_, e) =>
         {

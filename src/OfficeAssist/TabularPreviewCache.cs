@@ -4,14 +4,14 @@ namespace OfficeAssist;
 internal sealed class TabularPreviewCache : IDisposable
 {
     readonly TabularData table;
-    readonly Action loaded;
+    readonly Action? loaded;
     readonly object gate = new();
     readonly Dictionary<int, string[]> cache = new();
     readonly Queue<int> order = new(), pending = new();
     readonly HashSet<int> requested = new();
     bool running, disposed;
     long characters;
-    internal TabularPreviewCache(TabularData table, Action loaded) { this.table = table; this.loaded = loaded; }
+    internal TabularPreviewCache(TabularData table, Action? loaded = null) { this.table = table; this.loaded = loaded; }
     internal string[]? Get(int row)
     {
         lock (gate)
@@ -38,7 +38,7 @@ internal sealed class TabularPreviewCache : IDisposable
                 while ((characters > 2_000_000 || cache.Count > 256) && cache.Count > 1 && order.TryDequeue(out int expired))
                     if (cache.Remove(expired, out var old)) characters -= old.Sum(v => (long)v.Length);
             }
-            loaded();
+            loaded?.Invoke();
         }
     }
     public void Dispose() { lock (gate) { disposed = true; cache.Clear(); pending.Clear(); requested.Clear(); } }

@@ -42,5 +42,37 @@ internal static partial class Program
         var next = Event();
         drop.Invoke(overlay, [next]);
         Check(!overlay.Receiving && received == 1 && next.Effect == DragDropEffects.Copy, "中止の直後でも次のCSVを受け付ける");
+
+        var leave = typeof(Control).GetMethod("OnDragLeave", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        enter.Invoke(overlay, [Event()]);
+        leave.Invoke(overlay, [EventArgs.Empty]);
+        Check(!overlay.Receiving, "DragLeaveは直前のデータを無効化する");
+        enter.Invoke(overlay, [Event()]);
+        drop.Invoke(overlay, [Event()]);
+        Check(received == 2, "同じオーバーレイへの再入場で次のドロップを受け付ける");
+
+        using var main = new MainForm();
+        var area = main.Controls.Find("FileDropArea", true).Single();
+        string[]? dropped = null;
+        main.FilesDropped += (files, _) => { dropped = files; return true; };
+        var valid = new DragEventArgs(new DataObject(DataFormats.FileDrop, new[] { "first.csv", "second.tsv" }), 0, 20, 20, DragDropEffects.Copy, DragDropEffects.None);
+        enter.Invoke(area, [valid]);
+        Check(valid.Effect == DragDropEffects.Copy, "受付フォームの専用領域でCSV・TSVを受理する");
+        drop.Invoke(area, [valid]);
+        Check(valid.Effect == DragDropEffects.Copy && dropped?.SequenceEqual(new[] { "first.csv", "second.tsv" }) == true,
+            "受付フォームで複数ファイルの順序を保ったまま処理へ渡す");
+        var unsupported = new DragEventArgs(new DataObject(DataFormats.UnicodeText, "文字列"), 0, 20, 20, DragDropEffects.Copy, DragDropEffects.None);
+        enter.Invoke(area, [unsupported]);
+        Check(unsupported.Effect == DragDropEffects.None && ((Control)area.Parent!).Controls.OfType<Label>().Any(label => label.Text.Contains("フォルダーをドロップ")),
+            "未対応データは受付フォームで理由が分かる");
+        var image = new DragEventArgs(new DataObject(DataFormats.FileDrop, new[] { "image.png" }), 0, 20, 20, DragDropEffects.Copy, DragDropEffects.None);
+        drop.Invoke(main, [image]);
+        Check(image.Effect == DragDropEffects.Copy && dropped?.Single() == "image.png", "受付フォーム本体への画像ドロップも渡す");
+
+        string message = "";
+        using var service = new ExcelDropService(main, (text, _) => message = text, startTimer: false) { Enabled = false };
+        Check(!service.QueueFormDrop(["first.csv"], 0) && message.Contains("一時停止"), "一時停止中も受付フォームは理由を表示する");
+        var progress = new ImportProgress();
+        Check(progress.ShouldRefresh(100) && !progress.ShouldRefresh(199) && progress.ShouldRefresh(200), "進捗表示は最初と100msごとに更新する");
     }
 }

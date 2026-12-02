@@ -57,18 +57,20 @@ internal static partial class Program
         using (var renderer = new DelayedPreview())
         {
             _ = host.Handle;
-            using var controller = new FormattedPreviewController(host, renderer, () => { });
+            int redraws = 0;
+            using var controller = new FormattedPreviewController(renderer, () => redraws++);
             var number = new TabularData("stale.csv", [["12"]]);
             ExcelPreviewSnapshot Context(IReadOnlyList<(int Row, int Column)> p) => new(new(), p.Select(_ => new ExcelPreviewStyle()).ToArray());
             controller.Reset(number, [ColumnType.Number], [0], Context); controller.Get(0, 0);
             PumpUntil(() => renderer.Calls.Count == 1, "旧要求の開始");
+            Check(redraws == 0, "プレビューの読込み中は結果のない再描画を要求しない");
             controller.Reset(number, [ColumnType.TextFormat], [0], Context); controller.Get(0, 0);
             renderer.Calls[0].Completion.SetResult([new(0, 0, "12", "古い結果", 12d, "0", "0", "")]);
             PumpUntil(() => renderer.Calls.Count == 2, "新要求の開始");
             Check(controller.Get(0, 0) is null && renderer.Calls[1].Input.Type == ColumnType.TextFormat, "遅延した旧形式の結果を捨てて新しい列設定を送る");
             renderer.Calls[1].Completion.SetResult([new(0, 0, "12", "新しい結果", "12", "@", "@", "")]);
             PumpUntil(() => controller.Get(0, 0)?.Display == "新しい結果", "新結果の適用");
-            Check(!controller.Busy, "設定変更後の結果だけを表示し待機状態を解除する");
+            Check(!controller.Busy && redraws == 1, "設定変更後の結果だけを表示し一度だけ再描画する");
         }
     }
     static void PumpUntil(Func<bool> predicate, string name)

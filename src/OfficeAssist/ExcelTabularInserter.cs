@@ -35,8 +35,9 @@ internal static class ExcelTabularInserter
             ExcelPictureInserter.Result ImportWithoutDialog(IReadOnlyList<TabularData> tables, TabularImportOptions options)
             {
                 using var cancellation = new CancellationTokenSource();
+                var progress = new ImportProgress();
                 return ImportOutsideDialog(com, app, window, tables, options with { Cancellation = cancellation.Token,
-                    Progress = _ => { Application.DoEvents(); if ((Native.GetAsyncKeyState(27) & 0x8000) != 0) cancellation.Cancel(); } }, locks);
+                    Progress = _ => { if (progress.ShouldRefresh(Environment.TickCount64)) Application.DoEvents(); if ((Native.GetAsyncKeyState(27) & 0x8000) != 0) cancellation.Cancel(); } }, locks);
             }
             if (received.HasFolders)
             {
@@ -174,17 +175,18 @@ internal static class ExcelTabularInserter
     internal static ExcelPictureInserter.Result Import(ComScope com, dynamic app, object? sourceWindow,
         IReadOnlyList<TabularData> tables, TabularImportOptions options, bool protectNewBook = false)
     {
-        ExcelImportEngine.Validate(tables, options);
         if (options.Destination == ImportDestination.Selection)
             return InsertIntoWindow(com, sourceWindow ?? throw new InvalidOperationException("対象ウィンドウが必要です。"), tables, options);
+        ExcelImportEngine.Validate(tables, options);
         object? createdBook = null;
         var created = new List<object>();
-        bool events = (bool)app.EnableEvents;
+        bool events = (bool)app.EnableEvents, updating = (bool)app.ScreenUpdating;
         bool restoreInteraction = false;
         dynamic book;
         try
         {
             app.EnableEvents = false;
+            app.ScreenUpdating = false;
             if (options.Destination == ImportDestination.NewBook)
             {
                 dynamic books = com.Own(app.Workbooks);
@@ -241,7 +243,11 @@ internal static class ExcelTabularInserter
         finally
         {
             try { if (restoreInteraction) app.Interactive = true; }
-            finally { app.EnableEvents = events; }
+            finally
+            {
+                try { app.EnableEvents = events; }
+                finally { app.ScreenUpdating = updating; }
+            }
         }
     }
 
@@ -255,6 +261,18 @@ internal static class ExcelTabularInserter
         bool originalSelection = (options.BookId is null || options.BookId == (string)initialBook.FullName)
             && (options.SheetName is null || options.SheetName == (string)initialSheet.Name)
             && (options.CellAddress is null || ExcelImportEngine.NormalizeAddress(options.CellAddress) == ExcelAddress.Display(initialSelection));
+        bool updating = (bool)app.ScreenUpdating;
+        try
+        {
+            app.ScreenUpdating = false;
+            return WriteSelection(com, window, tables, options, writes, app, originalSelection);
+        }
+        finally { app.ScreenUpdating = updating; }
+    }
+
+    static ExcelPictureInserter.Result WriteSelection(ComScope com, dynamic window, IReadOnlyList<TabularData> tables,
+        TabularImportOptions options, List<ExcelImportEngine.Write> writes, dynamic app, bool originalSelection)
+    {
         ExcelImportEngine.Execute(com, app, writes, options);
         string? warning = null;
         try

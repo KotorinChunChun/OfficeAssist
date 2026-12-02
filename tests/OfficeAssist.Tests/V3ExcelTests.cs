@@ -26,10 +26,19 @@ internal static partial class Program
         using var cancellation = new CancellationTokenSource();
         var many = new TabularData("cancel.csv", Enumerable.Range(0, 25000).Select(i => new[] { "001" }).ToArray());
         int chunks = 0;
+        bool previousUpdating = (bool)app.ScreenUpdating, previousEvents = (bool)app.EnableEvents;
+        bool allChunksSuppressed = true;
         string originalFormat = (string)sheet.Range["Z200"].NumberFormat;
-        var cancelOptions = TabularImportOptions.Infer([many], header: false) with { CellAddress = "Z200", Cancellation = cancellation.Token, Progress = text => { if (text.Contains("書込み中") && ++chunks == 2) cancellation.Cancel(); } };
+        var cancelOptions = TabularImportOptions.Infer([many], header: false) with { CellAddress = "Z200", Cancellation = cancellation.Token, Progress = text =>
+        {
+            if (!text.Contains("書込み中")) return;
+            allChunksSuppressed &= !(bool)app.ScreenUpdating;
+            if (++chunks == 2) cancellation.Cancel();
+        } };
         Reject(() => ExcelTabularInserter.Import(com, app, window, new[] { many }, cancelOptions), "分割書込み途中のキャンセルを受け付ける");
         Check(sheet.Range["Z200"].Value2 is null && (string)sheet.Range["Z200"].NumberFormat == originalFormat, "キャンセルで今回の値と書式を復元する");
+        Check(chunks == 2 && allChunksSuppressed && (bool)app.ScreenUpdating == previousUpdating && (bool)app.EnableEvents == previousEvents,
+            "分割書込み中はExcelの描画を止め、取消し後に描画とイベントを元へ戻す");
         added.Range["A10"].Formula = "=\"\"";
         ExcelTabularInserter.Import(com, app, window, new[] { source }, options);
         Check((string)added.Range["A11"].Value2 == "山田", "空文字を返す数式の下へ追記する");

@@ -13,7 +13,7 @@ internal sealed class ExcelDropService : IDisposable
     volatile bool enabled = true, busy;
     bool allowLinkedImages;
     Point origin;
-    nint target;
+    nint target, lastExcel;
     internal bool Busy { get => busy; private set => busy = value; }
     internal bool Enabled
     {
@@ -43,6 +43,9 @@ internal sealed class ExcelDropService : IDisposable
 
     void Tick()
     {
+        bool down = (Native.GetAsyncKeyState(1) & 0x8000) != 0;
+        nint foreground = Native.GetForegroundWindow();
+        if (foreground != lastExcel && Native.IsUsableExcelRoot(foreground)) lastExcel = foreground;
         if (enabled && !Busy && clipboard is not null)
         {
             if (clipboard.Take() is { } paste)
@@ -51,9 +54,9 @@ internal sealed class ExcelDropService : IDisposable
                     QueueFiles(paste.Files, Native.GetAncestor(paste.Sheet, 2), null, paste.Sheet, paste.KeyState, false);
                 else report("貼り付け先のExcelを確認できません。対象のセルを選んで、再度貼り付けてください。", true);
             }
-            if (!Busy) clipboard.Update();
+            // ドラッグ中は、クリップボードのOLE要求より先にドロップ先を追跡する。
+            if (!Busy && !down) clipboard.Update();
         }
-        bool down = (Native.GetAsyncKeyState(1) & 0x8000) != 0;
         if (!Native.GetCursorPos(out var point)) { overlay.Reset(); return; }
         if (gesture.TakePress(down, point, Native.WindowFromPoint) is { } press)
         {
@@ -94,7 +97,24 @@ internal sealed class ExcelDropService : IDisposable
         return QueueFiles(files, target, point, 0, keyState, allowLinkedImages);
     }
 
-    bool QueueFiles(string[] files, nint handle, Point? point, nint pastedSheet, int keyState, bool allowLinks)
+    internal bool QueueFormDrop(string[] files, int keyState)
+    {
+        if (!Enabled || Busy)
+        {
+            report(!Enabled ? "受付を一時停止しています。チェックを入れてからドロップしてください。"
+                : "別のファイルを処理中です。完了後にもう一度ドロップしてください。", true);
+            return false;
+        }
+        var (root, sheet) = ExcelConnection.DropTarget(lastExcel);
+        if (sheet == 0)
+        {
+            report("Excelで取り込み先のブックとセルを選んでから、もう一度ドロップしてください。", true);
+            return false;
+        }
+        return QueueFiles(files, root, null, sheet, keyState, false, viaForm: true);
+    }
+
+    bool QueueFiles(string[] files, nint handle, Point? point, nint pastedSheet, int keyState, bool allowLinks, bool viaForm = false)
     {
         ReceivedImageBatch? batch = null;
         ReceivedTabularBatch? tables = null;
@@ -102,7 +122,7 @@ internal sealed class ExcelDropService : IDisposable
         try
         {
             bool tabular = TabularInputDiscovery.Accepts(files);
-            showOptions = InsertSettings.LoadBehavior().Show(tabular, keyState);
+            showOptions = viaForm || InsertSettings.LoadBehavior().Show(tabular, keyState);
             if (tabular) tables = ReceivedTabularBatch.Capture(files);
             else batch = ReceivedImageBatch.Capture(files);
         }
@@ -110,6 +130,7 @@ internal sealed class ExcelDropService : IDisposable
             or InvalidOperationException or System.Runtime.InteropServices.ExternalException)
         { report("ファイルを受け取れませんでした: " + ex.Message, true); return false; }
         Busy = true;
+        if (viaForm) report($"{files.Length}件のファイルを受け付けました。", false);
         // OLEのDrop呼出中にExcelへCOMを送るとビジーになるため、応答後にUIキューから実行する。
         try { dispatcher.BeginInvoke(new Action(() =>
         {
@@ -117,10 +138,13 @@ internal sealed class ExcelDropService : IDisposable
             using var receivedTables = tables;
             try
             {
-                if (point is { } position ? Native.ExcelRootAt(position) != handle : Native.FocusedExcelSheet() != pastedSheet)
+                bool targetValid = viaForm
+                    ? Native.IsUsableExcelRoot(handle) && Native.IsWindowVisible(pastedSheet) && Native.GetAncestor(pastedSheet, 2) == handle
+                    : point is { } position ? Native.ExcelRootAt(position) == handle : Native.FocusedExcelSheet() == pastedSheet;
+                if (!targetValid)
                 {
-                    report(point.HasValue ? "ドロップ先のExcelを確認できません。対象のExcelを表示して、再度ドロップしてください。"
-                        : "貼り付け先のExcelを確認できません。対象のセルを選んで、再度貼り付けてください。", true);
+                    report(!viaForm && !point.HasValue ? "貼り付け先のExcelを確認できません。対象のセルを選んで、再度貼り付けてください。"
+                        : "取り込み先のExcelを確認できません。対象のブックとセルを選んで、再度ドロップしてください。", true);
                     return;
                 }
                 (nint Handle, Rectangle Bounds) sheet = point is { } drop ? Native.VisibleExcelSheet(handle, drop) : (pastedSheet, Rectangle.Empty);
@@ -132,6 +156,7 @@ internal sealed class ExcelDropService : IDisposable
                     report(result.Warning is null ? result.Message : result.Message + Environment.NewLine + result.Warning, false);
                     if (result.Warning is not null && tables is null) ExcelModalLock.ShowMessage(handle, result.Warning, WindowTitle.Create("ファイルの展開"), MessageBoxIcon.Warning);
                 }
+                else if (viaForm) report("取り込みをキャンセルしました。", false);
             }
             catch (Exception ex)
             {
@@ -143,7 +168,12 @@ internal sealed class ExcelDropService : IDisposable
             }
             finally { Busy = false; }
         })); }
-        catch (InvalidOperationException) { batch?.Dispose(); tables?.Dispose(); Busy = false; return false; }
+        catch (InvalidOperationException)
+        {
+            batch?.Dispose(); tables?.Dispose(); Busy = false;
+            if (viaForm) report("取り込みを開始できませんでした。もう一度ドロップしてください。", true);
+            return false;
+        }
         return true;
     }
 

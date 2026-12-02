@@ -28,6 +28,11 @@ internal sealed class ImportComboBox : ComboBox
 
 internal sealed partial class TabularImportForm : BrandedForm
 {
+    sealed class PreviewGrid : DataGridView
+    {
+        internal PreviewGrid() => DoubleBuffered = true;
+    }
+
     const int ColumnWidth = 240, RowHeaderWidth = 48;
     readonly ImportComboBox destination = new() { Name = "ImportDestination", Width = 210 };
     readonly ImportComboBox files = new() { Name = "ImportFile", Width = 360, AccessibleName = "ファイル名を選択" };
@@ -44,7 +49,7 @@ internal sealed partial class TabularImportForm : BrandedForm
     readonly Panel settingsViewport = new() { Dock = DockStyle.Fill, BackColor = SystemColors.Window };
     readonly Panel settings = new() { Height = 144 };
     readonly HScrollBar settingsScroll = new() { Dock = DockStyle.Bottom, SmallChange = 60 };
-    readonly DataGridView preview = new() { Name = "ImportDataPreview", Dock = DockStyle.Fill, ReadOnly = true, VirtualMode = true,
+    readonly PreviewGrid preview = new() { Name = "ImportDataPreview", Dock = DockStyle.Fill, ReadOnly = true, VirtualMode = true,
         AllowUserToAddRows = false, AllowUserToDeleteRows = false, AllowUserToOrderColumns = false,
         AllowUserToResizeColumns = false, AllowUserToResizeRows = false, RowHeadersWidth = RowHeaderWidth,
         BackgroundColor = SystemColors.Window, AutoGenerateColumns = false, RowHeadersWidthSizeMode = DataGridViewRowHeadersWidthSizeMode.DisableResizing };
@@ -60,6 +65,7 @@ internal sealed partial class TabularImportForm : BrandedForm
     readonly Func<string?, int>? readEncoding;
     readonly Func<string?, TableEncoding, IReadOnlyList<TabularData>?>? reencode;
     TabularPreviewCache? previewCache;
+    int redrawQueued;
     readonly Button import = new() { Text = "取り込む", AutoSize = true };
     readonly Button cancel = new() { Text = "キャンセル", AutoSize = true };
     readonly Button chooseFiles = new() { Text = "対象ファイル…", AutoSize = true };
@@ -124,7 +130,12 @@ internal sealed partial class TabularImportForm : BrandedForm
         preview.CellToolTipTextNeeded += (_, e) => { if (e.RowIndex >= 0 && e.RowIndex < previewRows.Length) e.ToolTipText = PreviewToolTip(previewRows[e.RowIndex], e.ColumnIndex); };
         preview.RowPostPaint += (_, e) => { if (e.RowIndex < previewRows.Length) TextRenderer.DrawText(e.Graphics, (previewRows[e.RowIndex] + 1).ToString(), Font,
             new Rectangle(e.RowBounds.Left, e.RowBounds.Top, preview.RowHeadersWidth - 4, e.RowBounds.Height), SystemColors.ControlText, TextFormatFlags.Right | TextFormatFlags.VerticalCenter); };
-        preview.Scroll += (_, _) => { if (preview.HorizontalScrollingOffset <= settingsScroll.Maximum) settingsScroll.Value = preview.HorizontalScrollingOffset; PopulateSettings(); };
+        preview.Scroll += (_, e) =>
+        {
+            if (e.ScrollOrientation != ScrollOrientation.HorizontalScroll || preview.HorizontalScrollingOffset == settingsScroll.Value) return;
+            if (preview.HorizontalScrollingOffset <= settingsScroll.Maximum) settingsScroll.Value = preview.HorizontalScrollingOffset;
+            PopulateSettings();
+        };
         settingsScroll.Scroll += (_, _) => { if (preview.Visible) try { preview.HorizontalScrollingOffset = settingsScroll.Value; } catch (ArgumentOutOfRangeException) { } PopulateSettings(); };
         settingsViewport.SizeChanged += (_, _) => PopulateSettings(); files.SelectedIndexChanged += (_, _) => { if (!updating) Populate(); };
         header.CheckedChanged += async (_, _) => { if (!updating) { headerEdited = true; await Rebuild(); } };
@@ -221,7 +232,9 @@ internal sealed partial class TabularImportForm : BrandedForm
         if (targets is not null) targets.Enabled = false;
         try
         {
-            var options = selection.CreateOptions((ImportDestination)destination.SelectedIndex) with { Merged = merge.Checked, Cancellation = writeCancellation.Token, Progress = text => { status.Text = text; if (Visible) Application.DoEvents(); } };
+            var progress = new ImportProgress();
+            var options = selection.CreateOptions((ImportDestination)destination.SelectedIndex) with { Merged = merge.Checked, Cancellation = writeCancellation.Token,
+                Progress = text => { if (progress.ShouldRefresh(Environment.TickCount64)) { status.Text = text; if (Visible) Application.DoEvents(); } } };
             if (targets is not null) options = targets.Apply(options);
             ExcelImportEngine.Validate(tables, options);
             var result = execute?.Invoke(options);
@@ -238,13 +251,29 @@ internal sealed partial class TabularImportForm : BrandedForm
     void Populate()
     {
         if (tables.Count == 0 || updating) return;
-        preview.RowCount = 0; preview.Columns.Clear(); preview.HorizontalScrollingOffset = 0; settingsScroll.Value = 0;
         var table = tables[SelectedFile];
-        previewCache?.Dispose(); previewCache = usePreviewCache && formattedPreview is null ? new(table, () => { if (!IsDisposed && IsHandleCreated) try { BeginInvoke(() => { if (!IsDisposed) preview.Invalidate(); }); } catch (InvalidOperationException) { } }) : null;
-        for (int c = 0; c < table.ColumnCount; c++) { string title = selection.Header && c < table.Rows[0].Length ? table.Rows[0][c] : "列" + (c + 1); preview.Columns.Add(new DataGridViewTextBoxColumn { Name = "Data" + c, HeaderText = title, Width = ColumnWidth, SortMode = DataGridViewColumnSortMode.NotSortable }); }
-        previewRows = TabularTransform.PreviewRows(table, selection.Header, (PreviewMode)Math.Max(0, previewMode.SelectedIndex)); preview.RowCount = previewRows.Length; preview.Visible = previewMode.SelectedIndex != 0;
+        preview.SuspendLayout();
+        try
+        {
+            preview.RowCount = 0; preview.Columns.Clear(); preview.HorizontalScrollingOffset = 0; settingsScroll.Value = 0;
+            previewCache?.Dispose(); previewCache = usePreviewCache && formattedPreview is null ? new(table, QueuePreviewRedraw) : null;
+            var heading = selection.Header ? table.Rows[0] : [];
+            var columns = new DataGridViewColumn[table.ColumnCount];
+            for (int c = 0; c < table.ColumnCount; c++)
+                columns[c] = new DataGridViewTextBoxColumn { Name = "Data" + c, HeaderText = c < heading.Length ? heading[c] : "列" + (c + 1), Width = ColumnWidth, SortMode = DataGridViewColumnSortMode.NotSortable };
+            preview.Columns.AddRange(columns);
+            previewRows = TabularTransform.PreviewRows(table, selection.Header, (PreviewMode)Math.Max(0, previewMode.SelectedIndex));
+            preview.RowCount = previewRows.Length; preview.Visible = previewMode.SelectedIndex != 0;
+        }
+        finally { preview.ResumeLayout(); }
         PopulateSettings(); SyncEncoding();
         if (valid) { basePreviewStatus = $"{tables.Count}表 / {tables.Sum(t => t.RowCount - (selection.Header ? 1 : 0))}データ行 / 表示 {previewRows.Length}行" + (table.DetectedEncoding is null ? "" : " / " + table.DetectedEncoding) + (notices.Length == 0 ? "" : " / " + string.Join("　", notices.Take(3))); status.Text = basePreviewStatus; tips.SetToolTip(status, string.Join(Environment.NewLine, notices)); RefreshFormatting(); }
+    }
+    void QueuePreviewRedraw()
+    {
+        if (IsDisposed || !IsHandleCreated || Interlocked.Exchange(ref redrawQueued, 1) != 0) return;
+        try { BeginInvoke(() => { Interlocked.Exchange(ref redrawQueued, 0); if (!IsDisposed) preview.Invalidate(); }); }
+        catch (InvalidOperationException) { Interlocked.Exchange(ref redrawQueued, 0); }
     }
     void SyncEncoding()
     {

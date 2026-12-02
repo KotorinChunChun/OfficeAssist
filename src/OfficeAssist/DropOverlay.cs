@@ -31,7 +31,8 @@ internal sealed class DropOverlay : BrandedForm
             else { e.Effect = DragDropEffects.None; pendingFiles = null; Rejected?.Invoke(); }
         };
         DragOver += (_, e) => e.Effect = CanDrop(e) ? DragDropEffects.Copy : DragDropEffects.None;
-        DragLeave += (_, _) => Reset();
+        // OLEは同じ位置でもDragLeave/DragEnterを送る。表示を維持し、最後に受け取ったデータだけを無効にする。
+        DragLeave += (_, _) => pendingFiles = null;
         DragDrop += (_, e) =>
         {
             var files = pendingFiles;
