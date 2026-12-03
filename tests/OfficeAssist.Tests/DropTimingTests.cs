@@ -21,7 +21,7 @@ internal static partial class Program
         gesture.TakePress(false, excel, WindowAt);
         Check(gesture.WaitForDrop(100, true) && gesture.WaitForDrop(200, true) && !gesture.WaitForDrop(1100, true),
             "OLE受信中は解放後の遅い通知を待ち1秒で打ち切る");
-        Check(gesture.TakePress(true, excel, WindowAt) == new DropPress(excel, 200, FromHook: false), "押下通知が来ない場合もポーリングで受付を続ける");
+        Check(gesture.TakePress(true, excel, WindowAt) == new DropPress(excel, 200, DropPressSource.PointerPoll), "押下通知が来ない場合もポーリングで受付を続ける");
         gesture.TakePress(false, excel, WindowAt);
         Check(gesture.WaitForDrop(2000, false) && !gesture.WaitForDrop(2045, false), "OLE受信前の待機は短時間で解除する");
         gesture.RecordPress(explorer, 100);
@@ -29,6 +29,17 @@ internal static partial class Program
         gesture.TakePress(false, excel, WindowAt);
         Check(gesture.WaitForDrop(3010, false, overlayVisible: true) && gesture.WaitForDrop(3080, false, overlayVisible: true)
             && !gesture.WaitForDrop(3130, false, overlayVisible: true), "表示済みの受信面は遅れて届くOLE通知を120msまで待つ");
+        gesture.RecordPress(explorer, 100, DropPressSource.RawInput);
+        Check(gesture.TakePress(false, excel, WindowAt) == new DropPress(explorer, 100, DropPressSource.RawInput)
+            && gesture.TakePress(true, excel, WindowAt) is null, "Raw Inputの押下がポーリングより先でも、押下元を取り直さない");
+        gesture.RecordRelease();
+        gesture.RecordPress(explorer, 101, DropPressSource.RawInput);
+        Check(gesture.TakePress(true, excel, WindowAt) == new DropPress(explorer, 101, DropPressSource.RawInput),
+            "離した瞬間をポーリングが取りこぼしても、次のドロップの押下元を保持する");
+        gesture.RecordRelease();
+        Check(gesture.TakePress(true, excel, WindowAt)?.Input == DropPressSource.PointerPoll,
+            "解放通知の後で押下通知だけが欠けてもポーリングを再開する");
+        Check(RawMouseInput.MessagePosition(0xFA60_0573) == new Point(1395, -1440), "負座標のモニターでも押下位置を符号付きで読む");
 
         using var overlay = new DropOverlay();
         int received = 0;

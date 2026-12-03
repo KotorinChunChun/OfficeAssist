@@ -40,8 +40,12 @@ internal static partial class Program
                 DropTimingTests();
                 DropDiagnosticsTests(output);
                 var monitor = new MousePressMonitor(new DropGesture());
-                using (monitor) Check(monitor.Installed, "専用スレッドに押下フックを登録");
-                Check(!monitor.Installed, "終了時に押下フックのスレッドを回収");
+                using (monitor)
+                {
+                    Check(monitor.Installed, "専用スレッドでマウス入力の受信を開始");
+                    Check(monitor.UsesRawMouse, "Windowsのバックグラウンドマウス入力を実機で登録");
+                }
+                Check(!monitor.Installed, "終了時にマウス入力スレッドを回収");
                 Console.WriteLine($"PASS: {count}件");
                 return 0;
             }

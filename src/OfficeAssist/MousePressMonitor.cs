@@ -7,7 +7,7 @@ internal sealed class MousePressMonitor : IDisposable
 {
     const int LowLevelMouse = 14;
     const int LowLevelKeyboard = 13;
-    const int LeftButtonDown = 0x0201;
+    const int LeftButtonDown = 0x0201, LeftButtonUp = 0x0202;
     const int MouseMove = 0x0200;
     const int KeyDown = 0x0100, KeyUp = 0x0101, SystemKeyUp = 0x0105;
     const uint Quit = 0x0012;
@@ -18,6 +18,7 @@ internal sealed class MousePressMonitor : IDisposable
     bool pasteHeld;
     uint threadId;
     internal bool Installed => threadId != 0 && worker.IsAlive;
+    internal bool UsesRawMouse { get; private set; }
 
     internal MousePressMonitor(DropGesture gesture, Func<int, bool>? paste = null, Action? wakeDrag = null)
     {
@@ -35,19 +36,21 @@ internal sealed class MousePressMonitor : IDisposable
         HookProcedure callback = OnMouse;
         HookProcedure keyboard = OnKeyboard;
         nint hook = 0, keyboardHook = 0;
+        using var rawMouse = new RawMouseInput(gesture, wakeDrag);
         try
         {
             // PostThreadMessageを受け取れるよう、先にこのスレッドのキューを作る。
             PeekMessage(out _, 0, 0, 0, 0);
+            UsesRawMouse = rawMouse.Register();
             hook = SetWindowsHookEx(LowLevelMouse, callback, GetModuleHandle(null), 0);
             if (paste is not null) keyboardHook = SetWindowsHookEx(LowLevelKeyboard, keyboard, GetModuleHandle(null), 0);
-            if (hook != 0 || keyboardHook != 0) threadId = GetCurrentThreadId();
+            if (UsesRawMouse || hook != 0 || keyboardHook != 0) threadId = GetCurrentThreadId();
         }
         finally { ready.SetResult(); }
 
         // フックが利用できない環境では、サービスが押下を従来のタイマーで補う。
         if (threadId == 0) return;
-        try { while (GetMessage(out _, 0, 0, 0) > 0) { } }
+        try { while (GetMessage(out var message, 0, 0, 0) > 0) DispatchMessage(ref message); }
         finally
         {
             if (keyboardHook != 0) UnhookWindowsHookEx(keyboardHook);
@@ -80,12 +83,17 @@ internal sealed class MousePressMonitor : IDisposable
 
     nint OnMouse(int code, nint message, nint data)
     {
+        // Raw Inputと物理マウスのフックを二重処理しない。合成入力と登録失敗時はフックを使う。
+        if (code == 0 && UsesRawMouse && (Marshal.ReadInt32(data, 12) & 1) == 0)
+            return CallNextHookEx(0, code, message, data);
         if (code == 0 && message == LeftButtonDown)
         {
             // MSLLHOOKSTRUCTの先頭はスクリーン座標のPOINT。
             var position = new Point(Marshal.ReadInt32(data), Marshal.ReadInt32(data, sizeof(int)));
             gesture.RecordPress(position, Native.WindowFromPoint(position));
+            wakeDrag?.Invoke();
         }
+        else if (code == 0 && message == LeftButtonUp) { gesture.RecordRelease(); wakeDrag?.Invoke(); }
         else if (wakeDrag is not null && code == 0 && message == MouseMove && (Native.GetAsyncKeyState(1) & 0x8000) != 0) wakeDrag();
         return CallNextHookEx(0, code, message, data);
     }
@@ -116,5 +124,6 @@ internal sealed class MousePressMonitor : IDisposable
     [DllImport("user32.dll")] static extern nint CallNextHookEx(nint hook, int code, nint message, nint data);
     [DllImport("user32.dll", EntryPoint = "PeekMessageW")] static extern bool PeekMessage(out NativeMessage message, nint window, uint min, uint max, uint remove);
     [DllImport("user32.dll", EntryPoint = "GetMessageW")] static extern int GetMessage(out NativeMessage message, nint window, uint min, uint max);
+    [DllImport("user32.dll", EntryPoint = "DispatchMessageW")] static extern nint DispatchMessage(ref NativeMessage message);
     [DllImport("user32.dll", EntryPoint = "PostThreadMessageW")] static extern bool PostThreadMessage(uint thread, uint message, nint wParam, nint lParam);
 }

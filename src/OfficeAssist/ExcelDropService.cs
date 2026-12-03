@@ -10,7 +10,8 @@ internal sealed class ExcelDropService : IDisposable
     readonly Control dispatcher;
     readonly Action<string, bool> report;
     readonly DropDiagnostics? diagnostics;
-    bool externalSource, suppressed, sourceUnknown, pressFromHook;
+    bool externalSource, suppressed, sourceUnknown;
+    DropPressSource pressInput;
     volatile bool enabled = true, busy, disposed;
     int dragPollQueued, dragAttempt;
     bool allowLinkedImages;
@@ -93,9 +94,9 @@ internal sealed class ExcelDropService : IDisposable
             target = 0;
             dragAttempt = 0;
             origin = press.Position;
-            externalSource = down && Native.IsExternalImageDragSource(press.Source);
-            pressFromHook = press.FromHook;
-            sourceUnknown = down && !pressFromHook && !externalSource;
+            externalSource = (down || press.Input == DropPressSource.RawInput) && Native.IsExternalImageDragSource(press.Source);
+            pressInput = press.Input;
+            sourceUnknown = down && pressInput == DropPressSource.PointerPoll && !externalSource;
             allowLinkedImages = externalSource && Native.IsExplorer(press.Source);
             suppressed = false;
         }
@@ -130,7 +131,12 @@ internal sealed class ExcelDropService : IDisposable
         }
         target = Native.ExcelRootAt(point);
         if (target == 0 || !Native.GetWindowRect(target, out var rect)) return;
-        if (dragAttempt == 0) dragAttempt = StartAttempt(pressFromHook ? DropStage.MouseHook : DropStage.MousePoll);
+        if (dragAttempt == 0) dragAttempt = StartAttempt(pressInput switch
+        {
+            DropPressSource.RawInput => DropStage.MouseRawInput,
+            DropPressSource.Hook => DropStage.MouseHook,
+            _ => DropStage.MousePoll
+        });
         Trace(dragAttempt, DropStage.ExcelDetected);
         overlay.ImageBounds = Native.VisibleExcelSheet(target, point).Bounds;
         overlay.Bounds = rect.Bounds;

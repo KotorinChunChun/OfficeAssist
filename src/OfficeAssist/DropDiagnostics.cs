@@ -2,7 +2,7 @@ namespace OfficeAssist;
 
 internal enum DropStage
 {
-    MouseHook, MousePoll, SourceUnknown, ExcelDetected, OleEnter, OleUnsupported, OleLeave, OleDrop,
+    MouseHook, MousePoll, MouseRawInput, SourceUnknown, ExcelDetected, OleEnter, OleUnsupported, OleLeave, OleDrop,
     NoOleDrop, Escape, FormDrop, ClipboardPaste, Paused, Busy, NoExcel, CaptureFailed,
     Accepted, ExcelLost, Completed, Cancelled, Failed
 }
