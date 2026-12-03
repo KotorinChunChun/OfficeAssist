@@ -10,13 +10,15 @@ internal sealed class TabularPreviewCache : IDisposable
     readonly Queue<int> order = new(), pending = new();
     readonly HashSet<int> requested = new();
     bool running, disposed;
+    string? failure;
     long characters;
+    internal string? Failure { get { lock (gate) return failure; } }
     internal TabularPreviewCache(TabularData table, Action? loaded = null) { this.table = table; this.loaded = loaded; }
     internal string[]? Get(int row)
     {
         lock (gate)
         {
-            if (disposed) return null;
+            if (disposed || failure is not null) return null;
             if (cache.TryGetValue(row, out var values)) return values;
             if (requested.Count < 128 && requested.Add(row)) pending.Enqueue(row);
             if (!running && pending.Count > 0) { running = true; _ = Task.Run(Read); }
@@ -30,7 +32,18 @@ internal sealed class TabularPreviewCache : IDisposable
             int row;
             lock (gate) { if (disposed || !pending.TryDequeue(out row)) { running = false; return; } }
             string[] values;
-            try { values = table.Rows[row]; } catch (ObjectDisposedException) { return; } catch (IOException) { return; }
+            try { values = table.Rows[row]; }
+            catch (Exception ex) when (ex is ObjectDisposedException or IOException)
+            {
+                lock (gate)
+                {
+                    if (disposed) return;
+                    failure = "プレビューのデータを読み込めません。対象ファイルを選び直してください。";
+                    pending.Clear(); requested.Clear(); running = false;
+                }
+                loaded?.Invoke();
+                return;
+            }
             lock (gate)
             {
                 if (disposed) return;

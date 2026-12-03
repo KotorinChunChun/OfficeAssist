@@ -2,6 +2,7 @@ namespace OfficeAssist;
 
 internal sealed class FormattedPreviewController : IDisposable
 {
+    readonly Control owner;
     readonly IExcelFormatPreview renderer;
     readonly Action changed;
     readonly System.Windows.Forms.Timer timer = new() { Interval = 16 };
@@ -14,16 +15,17 @@ internal sealed class FormattedPreviewController : IDisposable
     CancellationTokenSource cancellation = new();
     int generation; bool inFlight, active, disposed;
     long characters;
+    int flushQueued;
     internal bool Busy => active && (inFlight || pending.Count > 0);
     internal string? Failure { get; private set; }
     internal int WarningCount => cache.Values.Count(c => c.Warning is not null);
     internal IEnumerable<ExcelPreviewCell> Errors => cache.Values.Where(c => c.Error is not null);
-    internal FormattedPreviewController(IExcelFormatPreview renderer, Action changed)
-    { this.renderer = renderer; this.changed = changed; timer.Tick += async (_, _) => await Flush(); }
+    internal FormattedPreviewController(Control owner, IExcelFormatPreview renderer, Action changed)
+    { this.owner = owner; this.renderer = renderer; this.changed = changed; timer.Tick += async (_, _) => await Flush(); }
     internal void Reset(TabularData table, ColumnType[] columnTypes, int[] decimalPlaces, Func<IReadOnlyList<(int Row, int Column)>, ExcelPreviewSnapshot> capture)
     {
         Suspend(); active = true; types = columnTypes.ToArray(); decimals = decimalPlaces.ToArray(); context = capture;
-        raw = new(table); timer.Start();
+        raw = new(table, QueueFlush); timer.Start();
     }
     internal void Suspend()
     {
@@ -34,12 +36,29 @@ internal sealed class FormattedPreviewController : IDisposable
     {
         if (!active || disposed || column < 0 || column >= types.Length) return null;
         if (cache.TryGetValue((row, column), out var cell)) return cell;
-        if (pending.Count < 256 && pending.Add((row, column))) raw?.Get(row);
+        if (raw?.Failure is not null) return null;
+        if (pending.Count < 256 && pending.Add((row, column)) && raw?.Get(row) is not null) QueueFlush();
         return null;
     }
+
+    void QueueFlush()
+    {
+        // WM_TIMERはアクセシビリティの照会が続くと後回しになる。行が届いた時点で書式取得だけを予約する。
+        if (!owner.IsHandleCreated || owner.IsDisposed || Interlocked.Exchange(ref flushQueued, 1) != 0) return;
+        try { owner.BeginInvoke(async () => { Interlocked.Exchange(ref flushQueued, 0); await Flush(); }); }
+        catch (InvalidOperationException) { Interlocked.Exchange(ref flushQueued, 0); }
+    }
+
     async Task Flush()
     {
         if (disposed || !active || inFlight || context is null || pending.Count == 0) return;
+        if (raw?.Failure is { } readFailure)
+        {
+            Failure = readFailure;
+            pending.Clear();
+            changed();
+            return;
+        }
         int revision = generation; var token = cancellation.Token;
         var addresses = new List<(int Row, int Column)>(); var values = new List<string>();
         foreach (var position in pending.ToArray())
@@ -74,7 +93,12 @@ internal sealed class FormattedPreviewController : IDisposable
                 for (int i = 0; i < addresses.Count; i++) { var p = addresses[i]; pending.Remove(p); cache[p] = new(p.Row, p.Column, values[i], "確認エラー", null, ExcelValueFormat.Code(types[p.Column], decimals[p.Column]), "", "", ex.Message); }
             }
         }
-        finally { inFlight = false; if (!disposed && revision == generation) changed(); }
+        finally
+        {
+            inFlight = false;
+            if (!disposed && revision == generation) changed();
+            if (active && pending.Count > 0) QueueFlush();
+        }
     }
     public void Dispose()
     {
