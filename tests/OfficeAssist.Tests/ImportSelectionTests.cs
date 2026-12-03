@@ -51,6 +51,14 @@ internal static partial class Program
             [typeof(ScrollEventArgs)])!;
         scroll.Invoke(grid, [new ScrollEventArgs(ScrollEventType.LargeIncrement, 1000, ScrollOrientation.VerticalScroll)]);
         Check(ReferenceEquals(form.Controls.Find("ColumnType0", true).Single(), firstEditor), "縦スクロールしても列設定欄を作り直さない");
+        int left = firstEditor.Left;
+        var secondEditor = form.Controls.Find("ColumnType1", true).Single();
+        grid.HorizontalScrollingOffset = 30;
+        Check(ReferenceEquals(form.Controls.Find("ColumnType0", true).Single(), firstEditor) && firstEditor.Left == left - 30,
+            "同じ列内の横スクロールはエディターを残して位置のみ動かす");
+        grid.HorizontalScrollingOffset = 270;
+        Check(firstEditor.IsDisposed && ReferenceEquals(form.Controls.Find("ColumnType1", true).Single(), secondEditor),
+            "隣の列へ移動しても表示範囲に残るエディターを作り直さない");
         files.SelectedIndex = 1; form.PerformLayout();
         grid.HorizontalScrollingOffset = 64 * 240;
         Check(grid.Columns.Count == 64 && (string?)grid.Rows[1499].Cells[0].Value == "001500", "ファイル切替後も64列の最終行へアクセス可能");

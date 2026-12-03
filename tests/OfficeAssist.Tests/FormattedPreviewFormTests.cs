@@ -98,6 +98,39 @@ internal static partial class Program
             renderer.Calls[4].Completion.SetResult([new(9, 0, "9", "9", 9d, "0", "0", "")]);
             PumpUntil(() => controller.Get(9, 0)?.Display == "9", "先読みの値を反映");
         }
+        ScrollImportButtonTest();
+    }
+
+    static void ScrollImportButtonTest()
+    {
+        using var renderer = new ScrollPreview();
+        var source = new TabularData("scroll.tsv", Enumerable.Range(1, 240).Select(row => new[] { row.ToString() }).ToArray());
+        using var form = new TabularImportForm([source], formatPreview: renderer,
+            defaults: new TabularDropProfile(Header: false, Preview: PreviewMode.All)) { Opacity = 0 };
+        form.Show();
+        var grid = (DataGridView)form.Controls.Find("ImportDataPreview", true).Single();
+        var button = (Button)form.Controls.Find("ImportApply", true).Single();
+        var status = (Label)form.Controls.Find("ImportStatus", true).Single();
+        PumpUntil(() => form.IsFormattingReady && button.Enabled, "最初の画面の表示を確定");
+        grid.FirstDisplayedScrollingRowIndex = 140;
+        Check(!button.Enabled && !form.IsFormattingReady && status.Text.Contains("Excelの表示を取得中"),
+            "未取得の行にスクロールした直後からボタンと進捗が一致する");
+        renderer.Release();
+        PumpUntil(() => form.IsFormattingReady && button.Enabled, "新しく表示した行の確定でボタンを戻す");
+        Check(status.Text.Contains("全件の変換検査完了"), "書式表示を取得したら取り込み可能状態へ戻る");
+        form.Close();
+    }
+
+    sealed class ScrollPreview : IExcelFormatPreview
+    {
+        readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal void Release() => ready.TrySetResult();
+        public async Task<IReadOnlyList<ExcelPreviewCell>> RenderAsync(IReadOnlyList<ExcelPreviewInput> cells, ExcelPreviewEnvironment environment, CancellationToken token)
+        {
+            if (cells.Any(cell => cell.Row >= 100)) await ready.Task.WaitAsync(token);
+            return cells.Select(cell => new ExcelPreviewCell(cell.Row, cell.Column, cell.Raw, cell.Raw, cell.Raw, "0", "0", "")).ToArray();
+        }
+        public void Dispose() => Release();
     }
     static void PumpUntil(Func<bool> predicate, string name)
     {

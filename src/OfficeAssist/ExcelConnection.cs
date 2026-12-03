@@ -4,13 +4,29 @@ namespace OfficeAssist;
 
 internal static class ExcelConnection
 {
+    internal readonly record struct ObservedWindow(nint Root, uint ThreadId, uint ProcessId)
+    {
+        internal bool IsCurrent => ThreadId != 0 && Native.GetWindowThreadProcessId(Root, out uint pid) == ThreadId && pid == ProcessId;
+    }
+
     [DllImport("user32.dll")] static extern bool EnumWindows(Native.EnumWindowProc callback, nint parameter);
-    internal static (nint Root, nint Sheet) DropTarget(nint lastExcel)
+
+    internal static ObservedWindow? Observe(nint root)
+    {
+        if (!Native.IsUsableExcelRoot(root)) return null;
+        uint thread = Native.GetWindowThreadProcessId(root, out uint pid);
+        return thread == 0 ? null : new ObservedWindow(root, thread, pid);
+    }
+
+    internal static (nint Root, nint Sheet) DropTarget(ObservedWindow? lastExcel)
     {
         static nint Worksheet(nint root) => Native.IsUsableExcelRoot(root)
             ? Native.VisibleExcelSheet(root, Point.Empty).Handle : 0;
-        nint lastSheet = Worksheet(lastExcel);
-        if (lastSheet != 0) return (lastExcel, lastSheet);
+        if (lastExcel is { } previous)
+        {
+            nint selected = previous.IsCurrent ? Worksheet(previous.Root) : 0;
+            return selected != 0 ? (previous.Root, selected) : default;
+        }
         (nint Root, nint Sheet) only = default;
         EnumWindows((root, _) =>
         {

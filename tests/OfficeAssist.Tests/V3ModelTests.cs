@@ -21,7 +21,17 @@ internal static partial class Program
         var many = new TabularData("many.csv", Enumerable.Range(0, 30).Select(i => new[] { i.ToString() }).ToArray());
         Check(TabularTransform.PreviewRows(many, false, PreviewMode.None).Length == 0 && TabularTransform.PreviewRows(many, false, PreviewMode.First10).Length == 10 && TabularTransform.PreviewRows(many, false, PreviewMode.All).Length == 30, "プレビューの3モードは参照行だけを切り替える");
         var multiple = TabularTransform.Prepare([many, many with { Name = "other.tsv" }], new(Merge: true), false).Tables[0];
-        Check(TabularTransform.PreviewRows(multiple, false, PreviewMode.First10).Length == 20, "結合プレビューは各ファイル10行ずつ示す");
+        Check(TabularTransform.PreviewRows(multiple, false, PreviewMode.First10).SequenceEqual(Enumerable.Range(0, 10).Concat(Enumerable.Range(30, 10))),
+            "結合プレビューは各ファイル10行ずつ示す");
+        using var millionRows = new TabularRows(1_000_000, 1, _ => throw new InvalidOperationException("プレビュー行の決定でデータを読まない"));
+        var large = new TabularData("large.csv", millionRows) { Origin = _ => throw new InvalidOperationException("行番号を列挙しない") };
+        Check(TabularTransform.PreviewRows(large, true, PreviewMode.First10).SequenceEqual(Enumerable.Range(1, 10)), "百万行でも単一ファイルの先頭10行を直接選ぶ");
+        var largeMerged = large with { SourceRowEnds = [501, 501, 1_000_000] };
+        Check(TabularTransform.PreviewRows(largeMerged, true, PreviewMode.First10).SequenceEqual(Enumerable.Range(1, 10).Concat(Enumerable.Range(501, 10))),
+            "見出しのみのファイルを挟む大型結合でも境界から先頭10行を選ぶ");
+        var sameName = TabularTransform.Prepare([many, many], new(Merge: true), false).Tables[0];
+        Check(TabularTransform.PreviewRows(sameName, false, PreviewMode.First10).Length == 20,
+            "同名ファイルを結合しても入力順ごとに先頭10行を選ぶ");
         string path = Path.Combine(output, "stream.csv");
         File.WriteAllText(path, "ID,値\r\n001,\"前半\r\n後半\"\r\n002,末尾\r\n", new UTF8Encoding(true));
         var disk = TabularFiles.Read([path]);

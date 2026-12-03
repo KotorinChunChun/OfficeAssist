@@ -54,29 +54,34 @@ internal static class TabularTransform
         }
         string filename = "ファイル名"; while (titles.Contains(filename)) filename += "（元ファイル）";
         titles.Insert(0, filename);
-        var ends = new List<int>(); int count = header ? 1 : 0;
-        foreach (var table in tables) { count += table.RowCount - (header ? 1 : 0); ends.Add(count); }
+        var ends = new int[tables.Count]; int count = header ? 1 : 0;
+        for (int i = 0; i < tables.Count; i++) { count += tables[i].RowCount - (header ? 1 : 0); ends[i] = count; }
         if (titles.Count > 16384 || (long)count * titles.Count > TabularFiles.MaximumCells) throw new InvalidDataException("結合後の列数または200万セルの上限を超えます（ファイル名列を含む）。");
-        (int File, int Row) Locate(int index) { int f = ends.FindIndex(end => index < end); return (f, index - (f == 0 ? (header ? 1 : 0) : ends[f - 1]) + (header ? 1 : 0)); }
+        (int File, int Row) Locate(int index) { int f = Array.FindIndex(ends, end => index < end); return (f, index - (f == 0 ? (header ? 1 : 0) : ends[f - 1]) + (header ? 1 : 0)); }
         var merged = new TabularData("結合", new TabularRows(count, titles.Count, index =>
         {
             if (header && index == 0) return titles.ToArray();
             var (f, r) = Locate(index); var source = tables[f].Rows[r]; var values = Enumerable.Repeat("", titles.Count).ToArray(); values[0] = tables[f].Name;
             for (int c = 0; c < source.Length; c++) values[mappings[f][c]] = source[c]; return values;
-        })) { Origin = index => { if (header && index == 0) return "結合: 見出し"; var (f, r) = Locate(index); return tables[f].Origin!(r); } };
+        }))
+        {
+            SourceRowEnds = ends,
+            Origin = index => { if (header && index == 0) return "結合: 見出し"; var (f, r) = Locate(index); return tables[f].Origin!(r); }
+        };
         return new([merged], notices);
     }
     internal static int[] PreviewRows(TabularData table, bool header, PreviewMode mode)
     {
         if (mode == PreviewMode.None) return [];
-        int start = header ? 1 : 0;
+        int start = header && table.RowCount > 0 ? 1 : 0;
         if (mode == PreviewMode.All) return Enumerable.Range(start, table.RowCount - start).ToArray();
-        var seen = new Dictionary<string, int>(); var rows = new List<int>();
-        for (int r = start; r < table.RowCount; r++)
+        if (table.SourceRowEnds is not { } ends)
+            return Enumerable.Range(start, Math.Min(10, table.RowCount - start)).ToArray();
+        var rows = new List<int>(ends.Count * 10);
+        foreach (int end in ends)
         {
-            string origin = table.Origin?.Invoke(r) ?? table.Name;
-            string file = origin.Contains(": 行", StringComparison.Ordinal) ? origin[..origin.LastIndexOf(": 行", StringComparison.Ordinal)] : origin;
-            seen.TryGetValue(file, out int count); if (count < 10) rows.Add(r); seen[file] = count + 1;
+            for (int row = start; row < Math.Min(start + 10, end); row++) rows.Add(row);
+            start = end;
         }
         return rows.ToArray();
     }

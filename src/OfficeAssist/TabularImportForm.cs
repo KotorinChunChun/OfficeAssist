@@ -48,6 +48,7 @@ internal sealed partial class TabularImportForm : BrandedForm
     readonly Label mergeByLabel = LabelFor("結合基準");
     readonly Panel settingsViewport = new() { Dock = DockStyle.Fill, BackColor = SystemColors.Window };
     readonly Panel settings = new() { Height = 144 };
+    readonly Dictionary<int, Control[]> columnEditors = new();
     readonly HScrollBar settingsScroll = new() { Dock = DockStyle.Bottom, SmallChange = 60 };
     readonly PreviewGrid preview = new() { Name = "ImportDataPreview", Dock = DockStyle.Fill, ReadOnly = true, VirtualMode = true,
         AllowUserToAddRows = false, AllowUserToDeleteRows = false, AllowUserToOrderColumns = false,
@@ -66,10 +67,10 @@ internal sealed partial class TabularImportForm : BrandedForm
     readonly Func<string?, TableEncoding, IReadOnlyList<TabularData>?>? reencode;
     TabularPreviewCache? previewCache;
     int redrawQueued;
-    readonly Button import = new() { Text = "取り込む", AutoSize = true };
+    readonly Button import = new() { Name = "ImportApply", Text = "取り込む", AutoSize = true };
     readonly Button cancel = new() { Text = "キャンセル", AutoSize = true };
     readonly Button chooseFiles = new() { Text = "対象ファイル…", AutoSize = true };
-    readonly Label status = new() { Dock = DockStyle.Fill, AutoEllipsis = true };
+    readonly Label status = new() { Name = "ImportStatus", Dock = DockStyle.Fill, AutoEllipsis = true };
     readonly FlowLayoutPanel fileBar = Bar();
     readonly Dictionary<string, (ColumnType? Type, int? Decimals)> edits = new();
     string currentKey = "file";
@@ -135,11 +136,20 @@ internal sealed partial class TabularImportForm : BrandedForm
             PrefetchPreview();
             if (e.ScrollOrientation != ScrollOrientation.HorizontalScroll || preview.HorizontalScrollingOffset == settingsScroll.Value) return;
             if (preview.HorizontalScrollingOffset <= settingsScroll.Maximum) settingsScroll.Value = preview.HorizontalScrollingOffset;
-            PopulateSettings();
+            PopulateSettings(rebuild: false);
         };
         preview.ClientSizeChanged += (_, _) => PrefetchPreview();
-        settingsScroll.Scroll += (_, _) => { if (preview.Visible) try { preview.HorizontalScrollingOffset = settingsScroll.Value; } catch (ArgumentOutOfRangeException) { } PopulateSettings(); };
-        settingsViewport.SizeChanged += (_, _) => PopulateSettings(); files.SelectedIndexChanged += (_, _) => { if (!updating) Populate(); };
+        settingsScroll.Scroll += (_, e) =>
+        {
+            if (preview.Visible)
+            {
+                try { preview.HorizontalScrollingOffset = e.NewValue; }
+                catch (ArgumentOutOfRangeException) { }
+                e.NewValue = preview.HorizontalScrollingOffset;
+            }
+            PopulateSettings(rebuild: false, scrollOffset: e.NewValue);
+        };
+        settingsViewport.SizeChanged += (_, _) => PopulateSettings(rebuild: false); files.SelectedIndexChanged += (_, _) => { if (!updating) Populate(); };
         header.CheckedChanged += async (_, _) => { if (!updating) { headerEdited = true; await Rebuild(); } };
         skipFirst.ValueChanged += async (_, _) => await Rebuild(autoHeader: !headerEdited); skipLast.ValueChanged += async (_, _) => await Rebuild(autoHeader: !headerEdited); dropEmpty.CheckedChanged += async (_, _) => await Rebuild(autoHeader: !headerEdited);
         merge.CheckedChanged += async (_, _) => { UpdateModes(); await Rebuild(); }; mergeBy.SelectedIndexChanged += async (_, _) => { if (!updating) await Rebuild(); };
@@ -284,22 +294,35 @@ internal sealed partial class TabularImportForm : BrandedForm
         encoding.SelectedIndex = readEncoding(merge.Checked || applyToAll.Checked ? null : tables[SelectedFile].SourcePath);
         updating = prior;
     }
-    void PopulateSettings()
+    void PopulateSettings(bool rebuild = true, int? scrollOffset = null)
     {
         if (tables.Count == 0) return;
         settings.SuspendLayout();
         try
         {
-            foreach (Control control in settings.Controls.Cast<Control>().ToArray()) control.Dispose();
-            var table = tables[SelectedFile]; int offset = settingsScroll.Value;
+            var table = tables[SelectedFile]; int offset = scrollOffset ?? settingsScroll.Value;
             settings.Left = RowHeaderWidth; settings.Width = Math.Max(0, settingsViewport.ClientSize.Width - RowHeaderWidth);
             settingsScroll.LargeChange = Math.Max(1, settings.Width); settingsScroll.Maximum = Math.Max(0, table.ColumnCount * ColumnWidth - 1);
             int start = offset / ColumnWidth, end = Math.Min(table.ColumnCount, start + settings.Width / ColumnWidth + 2);
+            foreach (int removed in columnEditors.Keys.Where(column => rebuild || column < start || column >= end).ToArray())
+            {
+                foreach (var editor in columnEditors[removed]) editor.Dispose();
+                columnEditors.Remove(removed);
+            }
+            string[]? heading = null;
             for (int c = start; c < end; c++)
             {
+                int left = c * ColumnWidth - offset + 4;
+                if (columnEditors.TryGetValue(c, out var existing))
+                {
+                    int shift = left - existing[0].Left;
+                    if (shift != 0) foreach (var editor in existing) editor.Left += shift;
+                    continue;
+                }
                 int column = c; int file = SelectedFile;
-                string title = selection.Header && c < table.Rows[0].Length ? table.Rows[0][c] : "列" + (c + 1);
-                var label = new Label { Text = $"{c + 1}: {title}", AutoEllipsis = true, Left = c * ColumnWidth - offset + 4, Top = 4, Width = ColumnWidth - 8, Height = 27 };
+                heading ??= selection.Header ? table.Rows[0] : [];
+                string title = c < heading.Length ? heading[c] : "列" + (c + 1);
+                var label = new Label { Text = $"{c + 1}: {title}", AutoEllipsis = true, Left = left, Top = 4, Width = ColumnWidth - 8, Height = 27 };
                 var type = new ImportComboBox { Name = "ColumnType" + c, AccessibleName = $"列{c + 1}の形式", Left = label.Left, Top = 34, Width = ColumnWidth - 8, DropDownWidth = ColumnWidth + 40 };
                 type.Items.AddRange(ColumnConversion.Labels); type.SelectedIndex = (int)selection.Types[file][c]; type.Enabled = !(merge.Checked && c == 0);
                 var digitsLabel = new Label { Text = "小数点以下桁数", Left = label.Left, Top = 72, Width = 136, Height = 27 };
@@ -310,7 +333,10 @@ internal sealed partial class TabularImportForm : BrandedForm
                 var formatLabel = new Label { Text = "書式", Left = label.Left, Top = 108, Width = 44, Height = 25 };
                 type.SelectedIndexChanged += (_, _) => { if (type.SelectedIndex < 0) return; var chosen = (ColumnType)type.SelectedIndex; selection.SetType(file, column, chosen); Remember(file, column, true); digits.Enabled = digitsLabel.Enabled = ColumnConversion.IsNumeric(chosen); assigningDigits = true; digits.Value = selection.DecimalPlaces[file][column]; assigningDigits = false; RefreshFormatting(); };
                 digits.ValueChanged += (_, _) => { if (assigningDigits) return; selection.SetDecimals(file, column, (int)digits.Value); Remember(file, column, false); RefreshFormatting(); };
-                tips.SetToolTip(label, title); tips.SetToolTip(digits, "0なら小数点を表示しません。保存する数値は変更しません。"); tips.SetToolTip(format, "Excelへ適用する書式コードです。セルごとの実際の書式と格納値はプレビューのツールチップで確認できます。"); settings.Controls.AddRange([label, type, digitsLabel, digits, formatLabel, format]);
+                tips.SetToolTip(label, title); tips.SetToolTip(digits, "0なら小数点を表示しません。保存する数値は変更しません。"); tips.SetToolTip(format, "Excelへ適用する書式コードです。セルごとの実際の書式と格納値はプレビューのツールチップで確認できます。");
+                Control[] editors = [label, type, digitsLabel, digits, formatLabel, format];
+                columnEditors.Add(c, editors);
+                settings.Controls.AddRange(editors);
             }
         }
         finally { settings.ResumeLayout(); }

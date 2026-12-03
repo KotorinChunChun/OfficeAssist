@@ -31,6 +31,7 @@ internal sealed class FormattedPreviewController : IDisposable
     }
     internal void Suspend()
     {
+        if (disposed) return;
         generation++; active = false; timer.Stop(); cancellation.Cancel(); cancellation.Dispose(); cancellation = new();
         raw?.Dispose(); raw = null; cache.Clear(); order.Clear(); pending.Clear(); characters = 0; Failure = null;
         viewportPriority = null; visibleCells = null;

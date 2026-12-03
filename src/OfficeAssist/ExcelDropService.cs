@@ -15,7 +15,8 @@ internal sealed class ExcelDropService : IDisposable
     int dragPollQueued, dragAttempt;
     bool allowLinkedImages;
     Point origin;
-    nint target, lastExcel;
+    nint target;
+    ExcelConnection.ObservedWindow? lastExcel;
     internal bool Busy { get => busy; private set => busy = value; }
     internal bool Enabled
     {
@@ -49,8 +50,7 @@ internal sealed class ExcelDropService : IDisposable
     void Tick()
     {
         bool down = (Native.GetAsyncKeyState(1) & 0x8000) != 0;
-        nint foreground = Native.GetForegroundWindow();
-        if (foreground != lastExcel && Native.IsUsableExcelRoot(foreground)) lastExcel = foreground;
+        RememberForegroundExcel();
         PollDrag(down);
         if (enabled && !Busy && clipboard is not null)
         {
@@ -125,8 +125,8 @@ internal sealed class ExcelDropService : IDisposable
         if (!moved) return;
         if (overlay.Visible)
         {
-            if (!Native.IsWindow(target) || !Native.IsWindowVisible(target) || !overlay.Bounds.Contains(point)) overlay.Reset();
-            return;
+            if (Native.IsUsableExcelRoot(target) && overlay.Bounds.Contains(point)) return;
+            overlay.Reset();
         }
         target = Native.ExcelRootAt(point);
         if (target == 0 || !Native.GetWindowRect(target, out var rect)) return;
@@ -158,6 +158,7 @@ internal sealed class ExcelDropService : IDisposable
                 : "別のファイルを処理中です。完了後にもう一度ドロップしてください。", true);
             return false;
         }
+        RememberForegroundExcel();
         var (root, sheet) = ExcelConnection.DropTarget(lastExcel);
         if (sheet == 0)
         {
@@ -168,8 +169,16 @@ internal sealed class ExcelDropService : IDisposable
         return QueueFiles(files, root, null, sheet, keyState, false, viaForm: true, attempt: attempt);
     }
 
+    void RememberForegroundExcel()
+    {
+        nint foreground = Native.GetForegroundWindow();
+        if (lastExcel is { } previous && foreground == previous.Root && previous.IsCurrent) return;
+        if (ExcelConnection.Observe(foreground) is { } observed) lastExcel = observed;
+    }
+
     bool QueueFiles(string[] files, nint handle, Point? point, nint pastedSheet, int keyState, bool allowLinks, bool viaForm = false, int attempt = 0)
     {
+        var reviewedWindow = viaForm ? ExcelConnection.Observe(handle) : null;
         ReceivedImageBatch? batch = null;
         ReceivedTabularBatch? tables = null;
         bool showOptions = false;
@@ -194,7 +203,7 @@ internal sealed class ExcelDropService : IDisposable
             try
             {
                 bool targetValid = viaForm
-                    ? Native.IsUsableExcelRoot(handle) && Native.IsWindowVisible(pastedSheet) && Native.GetAncestor(pastedSheet, 2) == handle
+                    ? reviewedWindow is { IsCurrent: true } && Native.IsUsableExcelRoot(handle) && Native.IsWindowVisible(pastedSheet) && Native.GetAncestor(pastedSheet, 2) == handle
                     : point is { } position ? Native.ExcelRootAt(position) == handle : Native.FocusedExcelSheet() == pastedSheet;
                 if (!targetValid)
                 {

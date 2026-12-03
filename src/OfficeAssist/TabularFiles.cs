@@ -8,6 +8,7 @@ internal sealed record TabularData(string Name, TabularRows Rows)
     internal int RowCount => Rows.Length;
     internal int ColumnCount => Rows.Width;
     internal Func<int, string>? Origin { get; init; }
+    internal IReadOnlyList<int>? SourceRowEnds { get; init; }
     internal string? SourceSha256 { get; init; }
     internal string? SourcePath { get; init; }
     internal string? DetectedEncoding { get; init; }

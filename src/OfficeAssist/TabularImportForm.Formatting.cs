@@ -69,6 +69,7 @@ internal sealed partial class TabularImportForm
         IEnumerable<(int Row, int Column)> Cells(IEnumerable<int> rows) => rows.SelectMany(row =>
             Enumerable.Range(left, right - left).Select(column => (previewRows[row], column)));
         formattedPreview.SetViewport(Cells(Enumerable.Range(top, bottom - top)).ToArray(), Cells(ahead.Concat(behind)));
+        UpdateFormattingState();
     }
 
     void RefreshFormatting()
