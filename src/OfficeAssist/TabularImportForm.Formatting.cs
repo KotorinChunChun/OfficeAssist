@@ -18,6 +18,7 @@ internal sealed partial class TabularImportForm
     ColumnType[][]? validatedTypes;
     bool validatedHeader;
     ImportPreviewValidation? previousValidation;
+    int lastPreviewRow, previewDirection = 1;
     bool FormattingAllowsImport => formattedPreview is null || (!validating && validationResult is not null && validationResult.ErrorCount == 0
         && validationFailure is null && formattedPreview.Failure is null && !formattedPreview.Busy);
     internal bool IsFormattingReady => valid && FormattingAllowsImport;
@@ -27,7 +28,7 @@ internal sealed partial class TabularImportForm
     {
         capturePreview = capture;
         if (renderer is null) { validationDetails.Visible = false; return; }
-        formattedPreview = new(this, renderer, () => { QueuePreviewRedraw(); UpdateFormattingState(); });
+        formattedPreview = new(this, renderer, PreviewResultChanged);
         if (targets is not null) targets.Changed += RefreshFormatting;
         preview.CellFormatting += (_, e) =>
         {
@@ -37,6 +38,37 @@ internal sealed partial class TabularImportForm
             e.CellStyle.ForeColor = cell?.Error is not null ? Color.DarkRed : SystemColors.WindowText;
         };
         validationDetails.Click += (_, _) => { using var result = new PreviewValidationForm(validationResult, formattedPreview.Errors, validationFailure ?? formattedPreview.Failure); result.ShowDialog(this); };
+    }
+
+    void PreviewResultChanged(IReadOnlyList<(int Row, int Column)> cells)
+    {
+        int top = preview.FirstDisplayedScrollingRowIndex;
+        int bottom = top + preview.DisplayedRowCount(true);
+        foreach (int row in cells.Select(cell => Array.BinarySearch(previewRows, cell.Row)).Distinct())
+            if (row >= 0 && row >= top && row < bottom) preview.InvalidateRow(row);
+        UpdateFormattingState();
+    }
+
+    void PrefetchPreview()
+    {
+        if (formattedPreview is null || !valid || !preview.Visible || preview.RowCount != previewRows.Length || preview.RowCount == 0) return;
+        int top = preview.FirstDisplayedScrollingRowIndex, left = preview.FirstDisplayedScrollingColumnIndex;
+        if (top < 0 || left < 0) return;
+        int bottom = Math.Min(previewRows.Length, top + preview.DisplayedRowCount(true));
+        int right = Math.Min(preview.ColumnCount, left + preview.DisplayedColumnCount(true));
+        if (bottom <= top || right <= left) return;
+        if (top != lastPreviewRow) previewDirection = Math.Sign(top - lastPreviewRow);
+        lastPreviewRow = top;
+        int lead = Math.Max(24, (bottom - top) * 3);
+        var ahead = previewDirection > 0
+            ? Enumerable.Range(bottom, Math.Min(lead, previewRows.Length - bottom))
+            : Enumerable.Range(Math.Max(0, top - lead), Math.Min(lead, top)).Reverse();
+        var behind = previewDirection > 0
+            ? Enumerable.Range(Math.Max(0, top - 8), Math.Min(8, top)).Reverse()
+            : Enumerable.Range(bottom, Math.Min(8, previewRows.Length - bottom));
+        IEnumerable<(int Row, int Column)> Cells(IEnumerable<int> rows) => rows.SelectMany(row =>
+            Enumerable.Range(left, right - left).Select(column => (previewRows[row], column)));
+        formattedPreview.SetViewport(Cells(Enumerable.Range(top, bottom - top)).ToArray(), Cells(ahead.Concat(behind)));
     }
 
     void RefreshFormatting()
@@ -53,8 +85,12 @@ internal sealed partial class TabularImportForm
         catch (Exception ex) { validationFailure = ex.Message; UpdateFormattingState(); return; }
         int file = SelectedFile; var data = tables;
         if (previewMode.SelectedIndex != 0)
+        {
             formattedPreview.Reset(data[file], options.Types[file], Enumerable.Range(0, data[file].ColumnCount).Select(c => options.Decimals(file, c)).ToArray(),
                 positions => capturePreview?.Invoke(data, options, file, positions) ?? new(new(), positions.Select(_ => new ExcelPreviewStyle()).ToArray()));
+            lastPreviewRow = 0; previewDirection = 1;
+            PrefetchPreview();
+        }
         if (ReferenceEquals(validatedData, data) && validatedHeader == options.Header && validatedTypes is not null
             && validatedTypes.Length == options.Types.Length && validatedTypes.Zip(options.Types).All(p => p.First.SequenceEqual(p.Second)))
         { validationResult = previousValidation; preview.Invalidate(); UpdateFormattingState(); return; }

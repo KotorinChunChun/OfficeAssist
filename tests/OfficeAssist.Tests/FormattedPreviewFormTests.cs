@@ -58,7 +58,7 @@ internal static partial class Program
         {
             _ = host.Handle;
             int redraws = 0;
-            using var controller = new FormattedPreviewController(host, renderer, () => redraws++);
+            using var controller = new FormattedPreviewController(host, renderer, _ => redraws++);
             var timer = (System.Windows.Forms.Timer)typeof(FormattedPreviewController)
                 .GetField("timer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(controller)!;
             var number = new TabularData("stale.csv", [["12"]]);
@@ -79,6 +79,24 @@ internal static partial class Program
             controller.Get(0, 0);
             PumpUntil(() => controller.Failure is not null, "読み込みに失敗したプレビュー");
             Check(!controller.Busy && renderer.Calls.Count == 2, "行データの読み取りエラーを通知して待機を終える");
+
+            var wide = new TabularData("viewport.tsv", Enumerable.Range(0, 12).Select(i => new[] { i.ToString() }).ToArray());
+            controller.Reset(wide, [ColumnType.Number], [0], Context);
+            timer.Stop();
+            controller.SetViewport([(1, 0)], []);
+            PumpUntil(() => renderer.Calls.Count == 3, "最初の可視行を取得");
+            controller.SetViewport([(8, 0)], []);
+            controller.Get(2, 0);
+            renderer.Calls[2].Completion.SetResult([new(1, 0, "1", "1", 1d, "0", "0", "")]);
+            PumpUntil(() => renderer.Calls.Count == 4, "スクロール先の可視行を取得");
+            Check(renderer.Calls[3].Input.Row == 8 && controller.Busy, "画面外の照会を挟んでもスクロール先の可視行を優先する");
+            renderer.Calls[3].Completion.SetResult([new(8, 0, "8", "8", 8d, "0", "0", "")]);
+            PumpUntil(() => controller.Get(8, 0)?.Display == "8", "スクロール先の値を反映");
+            controller.SetViewport([(8, 0)], [(9, 0)]);
+            PumpUntil(() => renderer.Calls.Count == 5, "隣の行を先読み");
+            Check(renderer.Calls[4].Input.Row == 9 && !controller.Busy, "先読みだけを行っている間は取り込みを待たせない");
+            renderer.Calls[4].Completion.SetResult([new(9, 0, "9", "9", 9d, "0", "0", "")]);
+            PumpUntil(() => controller.Get(9, 0)?.Display == "9", "先読みの値を反映");
         }
     }
     static void PumpUntil(Func<bool> predicate, string name)

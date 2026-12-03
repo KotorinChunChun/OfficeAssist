@@ -132,10 +132,12 @@ internal sealed partial class TabularImportForm : BrandedForm
             new Rectangle(e.RowBounds.Left, e.RowBounds.Top, preview.RowHeadersWidth - 4, e.RowBounds.Height), SystemColors.ControlText, TextFormatFlags.Right | TextFormatFlags.VerticalCenter); };
         preview.Scroll += (_, e) =>
         {
+            PrefetchPreview();
             if (e.ScrollOrientation != ScrollOrientation.HorizontalScroll || preview.HorizontalScrollingOffset == settingsScroll.Value) return;
             if (preview.HorizontalScrollingOffset <= settingsScroll.Maximum) settingsScroll.Value = preview.HorizontalScrollingOffset;
             PopulateSettings();
         };
+        preview.ClientSizeChanged += (_, _) => PrefetchPreview();
         settingsScroll.Scroll += (_, _) => { if (preview.Visible) try { preview.HorizontalScrollingOffset = settingsScroll.Value; } catch (ArgumentOutOfRangeException) { } PopulateSettings(); };
         settingsViewport.SizeChanged += (_, _) => PopulateSettings(); files.SelectedIndexChanged += (_, _) => { if (!updating) Populate(); };
         header.CheckedChanged += async (_, _) => { if (!updating) { headerEdited = true; await Rebuild(); } };
@@ -164,7 +166,7 @@ internal sealed partial class TabularImportForm : BrandedForm
         foreach (int height in new[] { 76, 42, 76, 40, 164, 0, 38, 42 }) layout.RowStyles.Add(height == 0 ? new(SizeType.Percent, 100) : new(SizeType.Absolute, height));
         Control[] controls = [top, rows, modeBar, fileBar, settingsViewport, preview, status, buttons]; for (int i = 0; i < controls.Length; i++) layout.Controls.Add(controls[i], 0, i); Controls.Add(layout);
         FormClosing += (_, e) => { if (working || tasks > 0) { CancelPreviewWork(); writeCancellation?.Cancel(); rebuildCancellation?.Cancel(); pendingClose = true; e.Cancel = true; } };
-        Shown += async (_, _) => { BringToFront(); Activate(); if (defer) await Rebuild(autoHeader: !headerEdited); };
+        Shown += async (_, _) => { BringToFront(); Activate(); if (defer) await Rebuild(autoHeader: !headerEdited); else PrefetchPreview(); };
         InitializeFormatting(formatPreview ?? (defer ? SharedExcelFormatPreview.Acquire() : null), previewContext);
         if (!defer) RestoreDefaultColumns();
         PopulateFiles(); UpdateModes(); Populate(); if (defer) { valid = false; import.Enabled = false; }

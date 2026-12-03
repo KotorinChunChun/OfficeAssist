@@ -4,11 +4,13 @@ internal sealed class FormattedPreviewController : IDisposable
 {
     readonly Control owner;
     readonly IExcelFormatPreview renderer;
-    readonly Action changed;
+    readonly Action<IReadOnlyList<(int Row, int Column)>> changed;
     readonly System.Windows.Forms.Timer timer = new() { Interval = 16 };
     readonly Dictionary<(int Row, int Column), ExcelPreviewCell> cache = new();
     readonly Queue<(int Row, int Column)> order = new();
     readonly HashSet<(int Row, int Column)> pending = new();
+    (int Row, int Column)[]? viewportPriority;
+    HashSet<(int Row, int Column)>? visibleCells;
     TabularPreviewCache? raw;
     ColumnType[] types = []; int[] decimals = [];
     Func<IReadOnlyList<(int Row, int Column)>, ExcelPreviewSnapshot>? context;
@@ -16,11 +18,11 @@ internal sealed class FormattedPreviewController : IDisposable
     int generation; bool inFlight, active, disposed;
     long characters;
     int flushQueued;
-    internal bool Busy => active && (inFlight || pending.Count > 0);
+    internal bool Busy => active && (visibleCells is null ? inFlight || pending.Count > 0 : pending.Overlaps(visibleCells));
     internal string? Failure { get; private set; }
     internal int WarningCount => cache.Values.Count(c => c.Warning is not null);
     internal IEnumerable<ExcelPreviewCell> Errors => cache.Values.Where(c => c.Error is not null);
-    internal FormattedPreviewController(Control owner, IExcelFormatPreview renderer, Action changed)
+    internal FormattedPreviewController(Control owner, IExcelFormatPreview renderer, Action<IReadOnlyList<(int Row, int Column)>> changed)
     { this.owner = owner; this.renderer = renderer; this.changed = changed; timer.Tick += async (_, _) => await Flush(); }
     internal void Reset(TabularData table, ColumnType[] columnTypes, int[] decimalPlaces, Func<IReadOnlyList<(int Row, int Column)>, ExcelPreviewSnapshot> capture)
     {
@@ -31,13 +33,25 @@ internal sealed class FormattedPreviewController : IDisposable
     {
         generation++; active = false; timer.Stop(); cancellation.Cancel(); cancellation.Dispose(); cancellation = new();
         raw?.Dispose(); raw = null; cache.Clear(); order.Clear(); pending.Clear(); characters = 0; Failure = null;
+        viewportPriority = null; visibleCells = null;
+    }
+
+    internal void SetViewport(IReadOnlyList<(int Row, int Column)> visible, IEnumerable<(int Row, int Column)> nearby)
+    {
+        if (!active || raw is null || raw.Failure is not null) return;
+        visibleCells = visible.ToHashSet();
+        viewportPriority = visible.Concat(nearby).Distinct().Take(Math.Max(256, visible.Count)).ToArray();
+        pending.IntersectWith(viewportPriority);
+        foreach (var position in viewportPriority)
+            if (!cache.ContainsKey(position) && pending.Add(position)) raw.Get(position.Row);
+        QueueFlush();
     }
     internal ExcelPreviewCell? Get(int row, int column)
     {
         if (!active || disposed || column < 0 || column >= types.Length) return null;
         if (cache.TryGetValue((row, column), out var cell)) return cell;
         if (raw?.Failure is not null) return null;
-        if (pending.Count < 256 && pending.Add((row, column)) && raw?.Get(row) is not null) QueueFlush();
+        if (viewportPriority is null && pending.Count < 256 && pending.Add((row, column)) && raw?.Get(row) is not null) QueueFlush();
         return null;
     }
 
@@ -56,13 +70,14 @@ internal sealed class FormattedPreviewController : IDisposable
         {
             Failure = readFailure;
             pending.Clear();
-            changed();
+            changed([]);
             return;
         }
         int revision = generation; var token = cancellation.Token;
         var addresses = new List<(int Row, int Column)>(); var values = new List<string>();
-        foreach (var position in pending.ToArray())
+        foreach (var position in viewportPriority ?? pending.ToArray())
         {
+            if (!pending.Contains(position)) continue;
             var row = raw?.Get(position.Row); if (row is null) continue;
             addresses.Add(position); values.Add(position.Column < row.Length ? row[position.Column] : "");
             if (addresses.Count == 128) break;
@@ -96,7 +111,7 @@ internal sealed class FormattedPreviewController : IDisposable
         finally
         {
             inFlight = false;
-            if (!disposed && revision == generation) changed();
+            if (!disposed && revision == generation) changed(addresses);
             if (active && pending.Count > 0) QueueFlush();
         }
     }
