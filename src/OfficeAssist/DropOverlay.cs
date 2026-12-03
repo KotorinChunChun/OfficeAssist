@@ -4,6 +4,7 @@ internal sealed class DropOverlay : BrandedForm
 {
     internal event Func<string[], Point, int, bool>? FilesDropped;
     internal event Action? Rejected;
+    internal event Action<DropStage>? Progress;
     internal bool Receiving => pendingFiles is not null;
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal Rectangle ImageBounds { get; set; }
@@ -25,16 +26,18 @@ internal sealed class DropOverlay : BrandedForm
             pendingFiles = ExcelDropData.Read(e.Data, e.AllowedEffect);
             if (pendingFiles is not null)
             {
+                Progress?.Invoke(DropStage.OleEnter);
                 tables = !ImageFiles.Accepts(pendingFiles);
                 e.Effect = CanDrop(e) ? DragDropEffects.Copy : DragDropEffects.None;
             }
-            else { e.Effect = DragDropEffects.None; pendingFiles = null; Rejected?.Invoke(); }
+            else { e.Effect = DragDropEffects.None; pendingFiles = null; Progress?.Invoke(DropStage.OleUnsupported); Rejected?.Invoke(); }
         };
         DragOver += (_, e) => e.Effect = CanDrop(e) ? DragDropEffects.Copy : DragDropEffects.None;
         // OLEは同じ位置でもDragLeave/DragEnterを送る。表示を維持し、最後に受け取ったデータだけを無効にする。
-        DragLeave += (_, _) => pendingFiles = null;
+        DragLeave += (_, _) => { pendingFiles = null; Progress?.Invoke(DropStage.OleLeave); };
         DragDrop += (_, e) =>
         {
+            Progress?.Invoke(DropStage.OleDrop);
             var files = pendingFiles;
             try
             {

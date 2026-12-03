@@ -57,7 +57,8 @@ internal static class Native
     internal static nint FocusedExcelSheet()
     {
         var info = new GuiThreadInfo { Size = Marshal.SizeOf<GuiThreadInfo>() };
-        if (!GetGUIThreadInfo(0, ref info) || info.Flags != 0 || info.Caret != 0 || info.Focus == 0 ||
+        // 通常のセル選択でもExcelはキャレット用のHWNDを保持する。編集中はワークシートとは別の窓がフォーカスを持つ。
+        if (!GetGUIThreadInfo(0, ref info) || info.Flags != 0 || info.Focus == 0 ||
             !IsUsableExcelRoot(info.Active) || GetAncestor(info.Focus, 2) != info.Active ||
             ClassName(info.Focus) != "EXCEL7") return 0;
         return info.Focus;

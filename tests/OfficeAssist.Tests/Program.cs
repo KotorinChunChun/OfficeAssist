@@ -38,6 +38,7 @@ internal static partial class Program
             if (args.Contains("--drop-timing"))
             {
                 DropTimingTests();
+                DropDiagnosticsTests(output);
                 var monitor = new MousePressMonitor(new DropGesture());
                 using (monitor) Check(monitor.Installed, "専用スレッドに押下フックを登録");
                 Check(!monitor.Installed, "終了時に押下フックのスレッドを回収");
@@ -54,6 +55,7 @@ internal static partial class Program
             if (args.Contains("--preview-final-check")) { PreviewPerformanceTests(); FormattedPreviewExcelTests(); FormattedPreviewFormTests(); }
             DropTests(output);
             DropTimingTests();
+            DropDiagnosticsTests(output);
             TabularDropZoneTests();
             DropDialogTests(output);
             TabularTests(output);

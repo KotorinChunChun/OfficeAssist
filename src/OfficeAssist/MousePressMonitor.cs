@@ -8,19 +8,22 @@ internal sealed class MousePressMonitor : IDisposable
     const int LowLevelMouse = 14;
     const int LowLevelKeyboard = 13;
     const int LeftButtonDown = 0x0201;
+    const int MouseMove = 0x0200;
     const int KeyDown = 0x0100, KeyUp = 0x0101, SystemKeyUp = 0x0105;
     const uint Quit = 0x0012;
     readonly Thread worker;
     readonly DropGesture gesture;
     readonly Func<int, bool>? paste;
+    readonly Action? wakeDrag;
     bool pasteHeld;
     uint threadId;
     internal bool Installed => threadId != 0 && worker.IsAlive;
 
-    internal MousePressMonitor(DropGesture gesture, Func<int, bool>? paste = null)
+    internal MousePressMonitor(DropGesture gesture, Func<int, bool>? paste = null, Action? wakeDrag = null)
     {
         this.gesture = gesture;
         this.paste = paste;
+        this.wakeDrag = wakeDrag;
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         worker = new Thread(() => Run(ready)) { IsBackground = true, Name = "OfficeAssist.MousePress" };
         worker.Start();
@@ -83,6 +86,7 @@ internal sealed class MousePressMonitor : IDisposable
             var position = new Point(Marshal.ReadInt32(data), Marshal.ReadInt32(data, sizeof(int)));
             gesture.RecordPress(position, Native.WindowFromPoint(position));
         }
+        else if (wakeDrag is not null && code == 0 && message == MouseMove && (Native.GetAsyncKeyState(1) & 0x8000) != 0) wakeDrag();
         return CallNextHookEx(0, code, message, data);
     }
 

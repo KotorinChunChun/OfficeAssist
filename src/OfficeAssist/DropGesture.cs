@@ -1,6 +1,6 @@
 namespace OfficeAssist;
 
-internal sealed record DropPress(Point Position, nint Source);
+internal sealed record DropPress(Point Position, nint Source, bool FromHook = true);
 
 internal sealed class DropGesture
 {
@@ -14,16 +14,16 @@ internal sealed class DropGesture
     internal DropPress? TakePress(bool down, Point cursor, Func<Point, nint> findWindow)
     {
         var press = Interlocked.Exchange(ref pendingPress, null);
-        if (press is null && down && !wasDown) press = new(cursor, findWindow(cursor));
+        if (press is null && down && !wasDown) press = new(cursor, findWindow(cursor), FromHook: false);
         wasDown = down;
         if (down || press is not null) releasedAt = null;
         return press;
     }
 
-    internal bool WaitForDrop(long now, bool receiving)
+    internal bool WaitForDrop(long now, bool receiving, bool overlayVisible = false)
     {
         releasedAt ??= now;
         // DragEnterが届いた場合は、ボタン解放より後に届くOLEのDropを待つ。
-        return now - releasedAt.Value < (receiving ? 1000 : 45);
+        return now - releasedAt.Value < (receiving ? 1000 : overlayVisible ? 120 : 45);
     }
 }
