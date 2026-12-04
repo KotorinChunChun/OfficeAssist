@@ -1,8 +1,12 @@
 using OfficeAssist;
 using System.Reflection;
+using System.Runtime.InteropServices;
 
 internal static partial class Program
 {
+    [DllImport("user32.dll")]
+    static extern nint GetWindow(nint handle, uint command);
+
     static void TabularDropZoneTests()
     {
         var sheet = Rectangle.FromLTRB(1744, 249, 2598, 696);
@@ -48,18 +52,27 @@ internal static partial class Program
         var inside = new Point(overlay.ImageBounds.Left + 40, overlay.ImageBounds.Top + 20);
         var outside = new Point(inside.X, overlay.Top + 10);
         Form? Guide() => Application.OpenForms.Cast<Form>().SingleOrDefault(form => form.Text == WindowTitle.Create("OfficeAssistでインポート"));
+        bool GuideBehindReceiver(Form guide)
+        {
+            var visited = new HashSet<nint>();
+            for (nint window = guide.Handle; window != 0 && visited.Add(window); window = GetWindow(window, 3 /* GW_HWNDPREV */))
+                if (window == overlay.Handle) return true;
+            return false;
+        }
         void Leave() => typeof(Control).GetMethod("OnDragLeave", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(overlay, [EventArgs.Empty]);
 
         Check(Raise("OnDragEnter", "test.png", outside) == DragDropEffects.None && Guide() is not { Visible: true },
             "シート外の画像ドラッグでは案内を出さない");
-        Check(Raise("OnDragOver", "test.png", inside) == DragDropEffects.Copy && Guide() is { Visible: true, Opacity: > 0 and < 1 } imageGuide
-            && imageGuide.Bounds == overlay.ImageBounds && Native.WindowFromPoint(inside) == overlay.Handle,
-            "画像では半透明の案内をシートだけに出し、その上で元のドロップ先がファイルを受け取る");
+        Check(Raise("OnDragOver", "test.png", inside) == DragDropEffects.Copy, "シート内では画像のコピーを受け付ける");
+        var imageGuide = Guide();
+        Check(imageGuide is { Visible: true, Opacity: > 0 and < 1 } && imageGuide.Bounds == overlay.ImageBounds,
+            "画像では半透明の案内をシートだけに出す");
+        Check(GuideBehindReceiver(imageGuide!), "画像の受け取り窓を案内の手前に保つ");
         Check(Raise("OnDragOver", "test.png", outside) == DragDropEffects.None && Guide() is not { Visible: true },
             "画像がシート外へ移動すると案内を消す");
         Check(Raise("OnDragEnter", "test.tsv", outside) == DragDropEffects.Copy && Guide() is { Visible: true } tableGuide
-            && tableGuide.Bounds == overlay.Bounds && Native.WindowFromPoint(outside) == overlay.Handle,
-            "TSVではExcelウィンドウ全体に半透明の案内を出し、受付先を維持する");
+            && tableGuide.Bounds == overlay.Bounds && GuideBehindReceiver(tableGuide),
+            "TSVではExcelウィンドウ全体に半透明の案内を出し、受け取り窓を案内の手前に保つ");
         Leave();
         Check(Guide() is { Visible: true } && Raise("OnDragEnter", "test.tsv", outside) == DragDropEffects.Copy,
             "OLEが一時的に出入りしても案内を点滅させない");
