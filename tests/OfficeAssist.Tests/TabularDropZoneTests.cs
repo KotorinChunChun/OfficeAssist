@@ -25,15 +25,54 @@ internal static partial class Program
         using var overlay = new DropOverlay { ImageBounds = sheet };
         int accepted = 0;
         overlay.FilesDropped += (_, _, _) => { accepted++; return true; };
-        DragDropEffects DropOnRibbon(string file)
+        DragDropEffects Raise(string method, string file, Point position, DragDropEffects allowed = DragDropEffects.Copy)
         {
             var data = new DataObject(); data.SetData(DataFormats.FileDrop, false, new[] { file });
-            var args = new DragEventArgs(data, 0, 2000, 60, DragDropEffects.Copy, DragDropEffects.None);
-            typeof(Control).GetMethod("OnDragEnter", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(overlay, [args]);
-            typeof(Control).GetMethod("OnDragDrop", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(overlay, [args]);
+            var args = new DragEventArgs(data, 0, position.X, position.Y, allowed, DragDropEffects.None);
+            typeof(Control).GetMethod(method, BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(overlay, [args]);
             return args.Effect;
+        }
+        DragDropEffects DropOnRibbon(string file)
+        {
+            var ribbon = new Point(2000, 60);
+            Raise("OnDragEnter", file, ribbon);
+            return Raise("OnDragDrop", file, ribbon);
         }
         Check(DropOnRibbon("test.png") == DragDropEffects.None && DropOnRibbon("test.tsv") == DragDropEffects.Copy && accepted == 1,
             "リボンへのドロップはTSVを受け付け、画像の対象をシート内に保つ");
+
+        var workArea = Screen.PrimaryScreen!.WorkingArea;
+        overlay.Bounds = new(workArea.Left + 20, workArea.Top + 20, 360, 180);
+        overlay.ImageBounds = Rectangle.Inflate(overlay.Bounds, -20, -35);
+        overlay.Show();
+        var inside = new Point(overlay.ImageBounds.Left + 40, overlay.ImageBounds.Top + 20);
+        var outside = new Point(inside.X, overlay.Top + 10);
+        Form? Guide() => Application.OpenForms.Cast<Form>().SingleOrDefault(form => form.Text == WindowTitle.Create("OfficeAssistでインポート"));
+        void Leave() => typeof(Control).GetMethod("OnDragLeave", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(overlay, [EventArgs.Empty]);
+
+        Check(Raise("OnDragEnter", "test.png", outside) == DragDropEffects.None && Guide() is not { Visible: true },
+            "シート外の画像ドラッグでは案内を出さない");
+        Check(Raise("OnDragOver", "test.png", inside) == DragDropEffects.Copy && Guide() is { Visible: true, Opacity: > 0 and < 1 } imageGuide
+            && imageGuide.Bounds == overlay.ImageBounds && Native.WindowFromPoint(inside) == overlay.Handle,
+            "画像では半透明の案内をシートだけに出し、その上で元のドロップ先がファイルを受け取る");
+        Check(Raise("OnDragOver", "test.png", outside) == DragDropEffects.None && Guide() is not { Visible: true },
+            "画像がシート外へ移動すると案内を消す");
+        Check(Raise("OnDragEnter", "test.tsv", outside) == DragDropEffects.Copy && Guide() is { Visible: true } tableGuide
+            && tableGuide.Bounds == overlay.Bounds && Native.WindowFromPoint(outside) == overlay.Handle,
+            "TSVではExcelウィンドウ全体に半透明の案内を出し、受付先を維持する");
+        Leave();
+        Check(Guide() is { Visible: true } && Raise("OnDragEnter", "test.tsv", outside) == DragDropEffects.Copy,
+            "OLEが一時的に出入りしても案内を点滅させない");
+        Leave();
+        PumpUntil(() => Guide() is not { Visible: true }, "OLEが戻らなければ案内を消す");
+        Check(Raise("OnDragEnter", "test.tsv", outside, DragDropEffects.Move) == DragDropEffects.None && Guide() is not { Visible: true },
+            "コピーを許可しないドラッグでは案内を出さない");
+        Raise("OnDragEnter", "test.tsv", outside);
+        Check(Raise("OnDragDrop", "test.tsv", outside) == DragDropEffects.Copy && Guide() is not { Visible: true } && !overlay.Visible,
+            "ドロップ確定で案内と受信窓を消す");
+        overlay.Show();
+        Raise("OnDragEnter", "test.tsv", outside);
+        overlay.Reset();
+        Check(Guide() is not { Visible: true } && !overlay.Visible, "キャンセル時も案内と受信窓を消す");
     }
 }
