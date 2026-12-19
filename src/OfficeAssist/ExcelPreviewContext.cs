@@ -4,6 +4,18 @@ internal sealed record ExcelPreviewSnapshot(ExcelPreviewEnvironment Environment,
 
 internal static class ExcelPreviewContext
 {
+    internal static string PlannedRange(object sourceWindow, IReadOnlyList<TabularData> tables, TabularImportOptions options, int file)
+    {
+        var table = tables[file];
+        if (options.Destination is ImportDestination.NewBook or ImportDestination.NewSheet)
+            return ExcelAddress.Output(1, 1, table.RowCount, table.ColumnCount);
+        using var com = new ComScope();
+        dynamic window = sourceWindow;
+        object book = ExcelImportEngine.ResolveBook(com, com.Own(window.Application), window, options.BookId);
+        var target = Resolve(com, sourceWindow, book, tables, options, file);
+        return ExcelAddress.Output(target.Row, target.Column, table.RowCount - target.Skip, target.Map?.Length ?? table.ColumnCount);
+    }
+
     internal static ExcelPreviewSnapshot Capture(object sourceWindow, IReadOnlyList<TabularData> tables, TabularImportOptions options, int file, IReadOnlyList<(int Row, int Column)> positions)
     {
         using var com = new ComScope(); dynamic window = sourceWindow, app = com.Own(window.Application);
@@ -12,6 +24,13 @@ internal static class ExcelPreviewContext
         dynamic book = ExcelImportEngine.ResolveBook(com, app, window, options.BookId);
         dynamic normal = com.Own(com.Own(book.Styles).Item("Normal")), normalFont = com.Own(normal.Font);
         var environment = new ExcelPreviewEnvironment((bool)book.Date1904, system, decimalSeparator, thousands, (string)normalFont.Name, (double)normalFont.Size);
+        var (sheetObject, firstRow, firstColumn, skip, columnMap) = Resolve(com, sourceWindow, (object)book, tables, options, file);
+        return Styles(com, (object)book, environment, sheetObject, firstRow, firstColumn, skip, columnMap, positions);
+    }
+
+    static (object? Sheet, int Row, int Column, int Skip, int[]? Map) Resolve(ComScope com, object window, object book,
+        IReadOnlyList<TabularData> tables, TabularImportOptions options, int file)
+    {
         object? sheetObject = null; int firstRow = 1, firstColumn = 1, skip = 0; int[]? columnMap = null;
         if (options.Destination == ImportDestination.Selection)
         {
@@ -32,6 +51,12 @@ internal static class ExcelPreviewContext
                 state = (state.NextRow + tables[f].RowCount - (existing && options.Header ? 1 : 0), existing ? state.Headers : options.Header ? tables[f].Rows[0] : new string[tables[f].ColumnCount]);
             }
         }
+        return (sheetObject, firstRow, firstColumn, skip, columnMap);
+    }
+
+    static ExcelPreviewSnapshot Styles(ComScope com, dynamic book, ExcelPreviewEnvironment environment, object? sheetObject,
+        int firstRow, int firstColumn, int skip, int[]? columnMap, IReadOnlyList<(int Row, int Column)> positions)
+    {
         if ((bool)book.ReadOnly) throw new InvalidOperationException("指定ブックは読み取り専用です。");
         if (sheetObject is null)
         {

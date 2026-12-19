@@ -27,7 +27,7 @@ internal sealed class InsertOptionsForm : BrandedForm
 
     internal InsertOptionsForm(string selectedAddress, int count, bool allowLinkedImages = true, InsertOptions? defaults = null,
         bool settingsMode = false, DialogModifier dialogModifier = DialogModifier.Shift, DropDialogBehavior? behavior = null,
-        bool clipboardPaste = false)
+        bool clipboardPaste = false, int areaCount = 0)
     {
         fileCount = count;
         if (clipboardPaste) drop.Text = "アクティブセル（原寸大）";
@@ -60,7 +60,22 @@ internal sealed class InsertOptionsForm : BrandedForm
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(12), ColumnCount = 1, RowCount = 5 };
         foreach (int height in new[] { 95, 62, 26, 0, 42 })
             layout.RowStyles.Add(height == 0 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.Absolute, height));
-        layout.Controls.Add(Group(settingsMode ? "画像の挿入先" : "挿入先", drop, selection, fit), 0, 0);
+        var placement = Group(settingsMode ? "画像の挿入先" : "挿入先", drop, selection, fit);
+        layout.Controls.Add(placement, 0, 0);
+        if (!settingsMode && areaCount > 0)
+        {
+            void RefreshPlacement()
+            {
+                int areas = drop.Checked ? 1 : areaCount;
+                placement.Text = count > areas
+                    ? $"挿入先（{count}枚 / {areas}範囲・" + (formula.Checked ? "IMAGE関数の挿入先が重複" : $"最後の範囲に{count - areas + 1}枚") + "）"
+                    : $"挿入先（{count}枚 / {areas}範囲）";
+                placement.ForeColor = count > areas ? Color.DarkRed : SystemColors.ControlText;
+            }
+            drop.CheckedChanged += (_, _) => RefreshPlacement();
+            formula.CheckedChanged += (_, _) => RefreshPlacement();
+            RefreshPlacement();
+        }
         layout.Controls.Add(Group(settingsMode ? "画像の挿入形式" : "挿入形式", embedded, linked, formula), 0, 1);
         if (settingsMode)
         {

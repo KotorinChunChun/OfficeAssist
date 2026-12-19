@@ -200,6 +200,7 @@ internal sealed partial class TabularImportForm : BrandedForm
         if (updating || working) return;
         CancelPreviewWork();
         int revision = ++generation; rebuildCancellation?.Cancel(); var cancellation = new CancellationTokenSource(); rebuildCancellation = cancellation; tasks++;
+        targets?.ClearPlan();
         valid = false; import.Enabled = chooseFiles.Enabled = encoding.Enabled = false; status.Text = "行加工・列形式を解析中";
         var rules = new TableTransformOptions((int)skipFirst.Value, (int)skipLast.Value, dropEmpty.Checked, merge.Checked, merge.Checked && mergeBy.SelectedIndex == 1);
         bool hasHeader = header.Checked; var input = sources;

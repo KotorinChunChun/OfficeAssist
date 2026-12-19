@@ -83,8 +83,9 @@ internal sealed partial class TabularImportForm
         validationResult = null; validationFailure = null;
         TabularImportOptions options;
         try { options = selection.CreateOptions((ImportDestination)destination.SelectedIndex) with { Merged = merge.Checked }; if (targets is not null) options = targets.Apply(options); }
-        catch (Exception ex) { validationFailure = ex.Message; UpdateFormattingState(); return; }
+        catch (Exception ex) { targets?.ClearPlan(); validationFailure = ex.Message; UpdateFormattingState(); return; }
         int file = SelectedFile; var data = tables;
+        targets?.ShowPlan(data, options, file);
         if (previewMode.SelectedIndex != 0)
         {
             formattedPreview.Reset(data[file], options.Types[file], Enumerable.Range(0, data[file].ColumnCount).Select(c => options.Decimals(file, c)).ToArray(),

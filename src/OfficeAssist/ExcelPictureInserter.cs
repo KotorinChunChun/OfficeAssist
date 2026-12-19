@@ -61,7 +61,7 @@ internal static class ExcelPictureInserter
             if (showOptions || options.Kind == PictureKind.ImageFormula)
             {
                 using var dialog = new InsertOptionsForm(ExcelAddress.Display(selected), files.Count, allowLinkedImages, options,
-                    clipboardPaste: !screenPoint.HasValue);
+                    clipboardPaste: !screenPoint.HasValue, areaCount: (int)com.Own(selected.Areas).Count);
                 if (dialog.ShowDialog() != DialogResult.OK || dialog.Options is null) return null;
                 options = dialog.Options;
                 InsertSettings.Save(options);

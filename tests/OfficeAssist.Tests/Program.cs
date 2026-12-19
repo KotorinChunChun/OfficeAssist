@@ -35,6 +35,7 @@ internal static partial class Program
                 CheckManagementReleaseVersion(version);
                 return 0;
             }
+            if (args.Contains("--import-ux")) { ImportUxTests(); Console.WriteLine($"PASS: {count}件"); return 0; }
             if (args.Contains("--drop-timing"))
             {
                 DropTimingTests();

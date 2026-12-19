@@ -11,12 +11,28 @@ internal sealed class ExcelTargetEditor : FlowLayoutPanel
     readonly List<string> bookIds = new();
     readonly ComScope com;
     readonly object app;
+    readonly object sourceWindow;
+    readonly Label output = new() { Name = "PlannedRange", AutoSize = true, Padding = new(0, 5, 0, 0), AccessibleName = "取り込み予定範囲" };
+    (IReadOnlyList<TabularData> Tables, int File, ImportDestination Mode, string? Book, string? Sheet, string? Cell, bool Header, bool Merge)? previous;
+
+    internal void ClearPlan() { previous = null; output.Text = ""; }
+    internal void ShowPlan(IReadOnlyList<TabularData> tables, TabularImportOptions options, int file)
+    {
+        var key = (tables, file, options.Destination, options.BookId, options.SheetName, options.CellAddress, options.Header, options.Merged);
+        if (previous == key) return;
+        try
+        {
+            output.Text = "→ " + ExcelPreviewContext.PlannedRange(sourceWindow, tables, options, file);
+            previous = key;
+        }
+        catch (Exception) { previous = null; output.Text = "範囲未確定"; }
+    }
     internal event Action? Changed;
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal Action<nint>? TargetWindowChanged { get; set; }
     internal ExcelTargetEditor(ComScope com, dynamic window)
     {
-        this.com = com; app = com.Own(window.Application); AutoSize = true; WrapContents = true;
+        this.com = com; sourceWindow = window; app = com.Own(window.Application); AutoSize = true; WrapContents = true;
         dynamic application = app, allBooks = com.Own(application.Workbooks);
         for (int i = 1; i <= (int)allBooks.Count; i++)
         {
@@ -25,7 +41,7 @@ internal sealed class ExcelTargetEditor : FlowLayoutPanel
             bookIds.Add((string)book.FullName);
             books.Items.Add((string)book.Name);
         }
-        Controls.AddRange([Label("ブック"), books, plannedBook, Label("シート"), sheets, plannedSheet, Label("セル"), address, plannedCell]);
+        Controls.AddRange([Label("ブック"), books, plannedBook, Label("シート"), sheets, plannedSheet, Label("セル"), address, plannedCell, output]);
         books.SelectedIndexChanged += (_, _) => { try { LoadSheets(); } catch (Exception ex) { sheets.Items.Clear(); MessageBox.Show(FindForm(), ex.Message, WindowTitle.Create("出力先"), MessageBoxButtons.OK, MessageBoxIcon.Warning); } };
         if (bookIds.Count > 0)
         {
