@@ -37,7 +37,38 @@ internal sealed partial class TabularImportForm
             e.CellStyle.BackColor = cell?.Error is not null ? Color.MistyRose : cell?.Warning is not null ? Color.LemonChiffon : SystemColors.Window;
             e.CellStyle.ForeColor = cell?.Error is not null ? Color.DarkRed : SystemColors.WindowText;
         };
-        validationDetails.Click += (_, _) => { using var result = new PreviewValidationForm(validationResult, formattedPreview.Errors, validationFailure ?? formattedPreview.Failure); result.ShowDialog(this); };
+        validationDetails.Click += (_, _) =>
+        {
+            if (!valid || working) return;
+            var data = tables;
+            using var result = new PreviewValidationForm(validationResult, formattedPreview.Errors, validationFailure ?? formattedPreview.Failure, SelectedFile);
+            if (result.ShowDialog(this) == DialogResult.OK && result.SelectedPosition is { } position && ReferenceEquals(data, tables))
+                GoToError(position);
+        };
+    }
+
+    internal void GoToError(PreviewValidationForm.Position position)
+    {
+        var (file, row, column) = position;
+        if (!valid || working || (uint)file >= tables.Count || (uint)row >= tables[file].RowCount
+            || (uint)column >= tables[file].ColumnCount) return;
+        updating = true;
+        try { files.SelectedIndex = file; }
+        finally { updating = false; }
+        Populate(row);
+        int index = Array.BinarySearch(previewRows, row);
+        if (index < 0) return;
+        preview.CurrentCell = preview[column, index];
+        if (preview.Visible)
+        {
+            preview.FirstDisplayedScrollingRowIndex = index;
+            preview.FirstDisplayedScrollingColumnIndex = column;
+        }
+        int offset = preview.Visible ? preview.HorizontalScrollingOffset : column * ColumnWidth;
+        settingsScroll.Value = Math.Min(Math.Max(0, settingsScroll.Maximum - settingsScroll.LargeChange + 1), offset);
+        PopulateSettings(rebuild: false);
+        if (columnEditors.TryGetValue(column, out var editors)) editors[1].Focus();
+        PrefetchPreview();
     }
 
     void PreviewResultChanged(IReadOnlyList<(int Row, int Column)> cells)
@@ -86,7 +117,7 @@ internal sealed partial class TabularImportForm
         catch (Exception ex) { targets?.ClearPlan(); validationFailure = ex.Message; UpdateFormattingState(); return; }
         int file = SelectedFile; var data = tables;
         targets?.ShowPlan(data, options, file);
-        if (previewMode.SelectedIndex != 0)
+        if (previewRows.Length > 0)
         {
             formattedPreview.Reset(data[file], options.Types[file], Enumerable.Range(0, data[file].ColumnCount).Select(c => options.Decimals(file, c)).ToArray(),
                 positions => capturePreview?.Invoke(data, options, file, positions) ?? new(new(), positions.Select(_ => new ExcelPreviewStyle()).ToArray()));

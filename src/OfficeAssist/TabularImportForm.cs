@@ -69,6 +69,7 @@ internal sealed partial class TabularImportForm : BrandedForm
     int redrawQueued;
     readonly Button import = new() { Name = "ImportApply", Text = "取り込む", AutoSize = true };
     readonly Button cancel = new() { Text = "キャンセル", AutoSize = true };
+    readonly Button restorePreview = new() { Name = "RestorePreview", Text = "元のプレビューに戻る", Visible = false, AutoSize = true };
     readonly Button chooseFiles = new() { Text = "対象ファイル…", AutoSize = true };
     readonly Label status = new() { Name = "ImportStatus", Dock = DockStyle.Fill, AutoEllipsis = true };
     readonly FlowLayoutPanel fileBar = Bar();
@@ -171,7 +172,8 @@ internal sealed partial class TabularImportForm : BrandedForm
         applyToAll.CheckedChanged += (_, _) => { if (!updating && valid) { selection.SetApplyToAll(applyToAll.Checked, SelectedFile); if (applyToAll.Checked) for (int c = 0; c < tables[SelectedFile].ColumnCount; c++) { Remember(SelectedFile, c, true); Remember(SelectedFile, c, false); } PopulateSettings(); SyncEncoding(); RefreshFormatting(); } };
         chooseFiles.Enabled = reselect is not null; chooseFiles.Click += async (_, _) => { CancelPreviewWork(); await validationWork; try { var selected = this.reselect?.Invoke(); if (selected is null) return; sources = selected; edits.Clear(); await Rebuild(); } catch (Exception ex) { this.showMessage(this, ex.Message, MessageBoxIcon.Warning); } finally { RefreshFormatting(); } };
         import.Click += (_, _) => TryImport(); cancel.Click += (_, _) => { CancelPreviewWork(); if (working) writeCancellation?.Cancel(); else if (tasks > 0) { pendingClose = true; rebuildCancellation?.Cancel(); } else { DialogResult = DialogResult.Cancel; Close(); } };
-        var buttons = Bar(); buttons.FlowDirection = FlowDirection.RightToLeft; buttons.Controls.AddRange([cancel, import]);
+        var buttons = Bar(); buttons.FlowDirection = FlowDirection.RightToLeft; buttons.Controls.AddRange([cancel, import, restorePreview]);
+        restorePreview.Click += (_, _) => { if (valid && !working) Populate(); };
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new(12), ColumnCount = 1, RowCount = 8 };
         foreach (int height in new[] { 76, 42, 76, 40, 164, 0, 38, 42 }) layout.RowStyles.Add(height == 0 ? new(SizeType.Percent, 100) : new(SizeType.Absolute, height));
         Control[] controls = [top, rows, modeBar, fileBar, settingsViewport, preview, status, buttons]; for (int i = 0; i < controls.Length; i++) layout.Controls.Add(controls[i], 0, i); Controls.Add(layout);
@@ -261,7 +263,7 @@ internal sealed partial class TabularImportForm : BrandedForm
             if (!IsDisposed) { import.Enabled = valid && FormattingAllowsImport; cancel.Text = "キャンセル"; destination.Enabled = files.Enabled = header.Enabled = dropEmpty.Enabled = skipFirst.Enabled = skipLast.Enabled = previewMode.Enabled = mergeBy.Enabled = applyToAll.Enabled = settingsViewport.Enabled = true; chooseFiles.Enabled = reselect is not null; encoding.Enabled = reencode is not null; if (targets is not null) targets.Enabled = true; UpdateModes(); }
         }
     }
-    void Populate()
+    void Populate(int? focusRow = null)
     {
         if (tables.Count == 0 || updating) return;
         var table = tables[SelectedFile];
@@ -276,7 +278,10 @@ internal sealed partial class TabularImportForm : BrandedForm
                 columns[c] = new DataGridViewTextBoxColumn { Name = "Data" + c, HeaderText = c < heading.Length ? heading[c] : "列" + (c + 1), Width = ColumnWidth, SortMode = DataGridViewColumnSortMode.NotSortable };
             preview.Columns.AddRange(columns);
             previewRows = TabularTransform.PreviewRows(table, selection.Header, (PreviewMode)Math.Max(0, previewMode.SelectedIndex));
-            preview.RowCount = previewRows.Length; preview.Visible = previewMode.SelectedIndex != 0;
+            bool temporary = focusRow.HasValue && Array.BinarySearch(previewRows, focusRow.Value) < 0;
+            if (temporary) previewRows = [focusRow!.Value];
+            restorePreview.Visible = temporary;
+            preview.RowCount = previewRows.Length; preview.Visible = previewRows.Length > 0;
         }
         finally { preview.ResumeLayout(); }
         PopulateSettings(); SyncEncoding();

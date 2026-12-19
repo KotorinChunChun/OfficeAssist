@@ -9,6 +9,7 @@ internal static partial class Program
         Check(ExcelAddress.Output(7, 26, 2, 2) == "Z7:AA8", "列名の繰り上がり");
         Reject(() => ExcelAddress.Output(1048576, 1, 2, 1), "行上限を超える範囲を拒否");
         Reject(() => ExcelAddress.Output(1, 16384, 1, 2), "列上限を超える範囲を拒否");
+        ErrorNavigationTests();
         var table = new TabularData("a.csv", [["ID", "項目"], ["01", "a"]]);
         using var rows = table.Rows;
         var options = TabularImportOptions.Infer([table]) with { Destination = ImportDestination.NewBook };
