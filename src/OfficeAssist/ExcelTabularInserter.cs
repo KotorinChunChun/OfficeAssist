@@ -36,7 +36,7 @@ internal static class ExcelTabularInserter
             {
                 using var cancellation = new CancellationTokenSource();
                 var progress = new ImportProgress();
-                return ImportOutsideDialog(com, app, window, tables, options with { Cancellation = cancellation.Token,
+                return ImportOutsideDialog(com, app, window, tables, options with { SourceCount = sources?.Count, Cancellation = cancellation.Token,
                     Progress = _ => { if (progress.ShouldRefresh(Environment.TickCount64)) Application.DoEvents(); if ((Native.GetAsyncKeyState(27) & 0x8000) != 0) cancellation.Cancel(); } }, locks);
             }
             if (received.HasFolders)
@@ -108,7 +108,7 @@ internal static class ExcelTabularInserter
                 if (!Native.IsWindow(root)) throw new InvalidOperationException("対象Excelを確認できません。");
                 // 新しいブックだけはモーダル画面が閉じてから作る。
                 if (options.Destination == ImportDestination.NewBook) return null;
-                return Import(com, app, window, dialog!.Tables, options);
+                return Import(com, app, window, dialog!.Tables, options with { SourceCount = sources.Count });
             }, targets: targets, reselect: () =>
             {
                 using var chooser = new FileSelectionForm(received.Inputs, inputSelection) { StartPosition = FormStartPosition.CenterParent };
@@ -230,7 +230,7 @@ internal static class ExcelTabularInserter
                 restoreInteraction = false;
             }
             dynamic last = writes[^1].Sheet; last.Activate();
-            return new($"{tables.Count}ファイルを{(options.Destination == ImportDestination.AppendSameSheet ? "同名のシートに追記しました" : "取り込みました")}（{book.Name}）。");
+            return ImportReceipt.Tables(com, writes, options);
         }
         catch (Exception ex)
         {
@@ -290,7 +290,6 @@ internal static class ExcelTabularInserter
             else { sheet.Activate(); dynamic cell = com.Own(sheet.Cells.Item(Math.Min(1048576, writes[^1].Row + writes[^1].Table.RowCount), writes[^1].Column)); cell.Select(); }
         }
         catch { warning = "展開は完了しましたが、次のセルの選択に失敗しました。"; }
-        dynamic lastSheet = writes[^1].Sheet;
-        return new($"{tables.Count}ファイルを展開しました（{lastSheet.Name}）。", warning);
+        return ImportReceipt.Tables(com, writes, options, warning);
     }
 }

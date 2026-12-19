@@ -15,7 +15,7 @@ internal sealed class ComScope : IDisposable
 
 internal static class ExcelPictureInserter
 {
-    internal sealed record Result(string Message, string? Warning = null);
+    internal sealed record Result(string Message, string? Warning = null, IReadOnlyList<ImportLocation>? Locations = null);
     internal static string Insert(nint sheetHandle, Point screenPoint, IReadOnlyList<string> files) =>
         InsertCore(sheetHandle, screenPoint, files, false)!.Message;
 
@@ -171,7 +171,14 @@ internal static class ExcelPictureInserter
             catch (Exception ex) when (ex is COMException or InvalidOperationException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException)
             { warnings.Add("画像は挿入しましたが選択範囲を更新できませんでした。次の挿入先を選び直してください。"); }
         }
-        return new Result(message, warnings.Count == 0 ? null : string.Join(Environment.NewLine, warnings));
+        var locations = new List<ImportLocation>();
+        try
+        {
+            foreach (var area in destinations.Take(assignments.Count))
+                locations.Add(ImportLocation.Capture(com, sheet, ExcelAddress.Display(area)));
+        }
+        catch (Exception) { /* 移動先を取得できなくても挿入結果は保持する。 */ }
+        return new Result(message, warnings.Count == 0 ? null : string.Join(Environment.NewLine, warnings), locations);
     }
 
     internal static void AdvanceSelection(ComScope com, dynamic window, dynamic sheet, dynamic selected,

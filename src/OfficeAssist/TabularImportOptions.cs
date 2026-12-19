@@ -7,6 +7,7 @@ internal enum ImportDestination { NewBook, NewSheet, Selection, AppendSameSheet 
 internal enum ColumnType { TextFormat, TextQuote, Date, General, Number, DateWeekday, DateTime, Time, GroupedNumber, Percent, Yen, Duration }
 internal sealed record TabularImportOptions(ImportDestination Destination, ColumnType[][] Types, bool Header)
 {
+    internal int? SourceCount { get; init; }
     internal int[][]? DecimalPlaces { get; init; }
     internal string? BookId { get; init; }
     internal string? SheetName { get; init; }

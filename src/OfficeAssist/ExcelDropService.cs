@@ -9,6 +9,7 @@ internal sealed class ExcelDropService : IDisposable
     readonly ClipboardFilePaste? clipboard;
     readonly Control dispatcher;
     readonly Action<string, bool> report;
+    internal event Action<ExcelPictureInserter.Result>? Imported;
     readonly DropDiagnostics? diagnostics;
     bool externalSource, suppressed, sourceUnknown;
     DropPressSource pressInput;
@@ -226,7 +227,8 @@ internal sealed class ExcelDropService : IDisposable
                 if (result is not null)
                 {
                     Trace(attempt, DropStage.Completed);
-                    report(result.Warning is null ? result.Message : result.Message + Environment.NewLine + result.Warning, false);
+                    if (Imported is not null) Imported(result);
+                    else report(result.Warning is null ? result.Message : result.Message + Environment.NewLine + result.Warning, false);
                     if (result.Warning is not null && tables is null) ExcelModalLock.ShowMessage(handle, result.Warning, WindowTitle.Create("ファイルの展開"), MessageBoxIcon.Warning);
                 }
                 else
